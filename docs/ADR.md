@@ -82,6 +82,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 
 ## TRADEOFFS
 - **Write commands:** they are tested only with httptest, never against the live server, to keep the live server safe.
+- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) runs every read command against the real server, read-only, with a denylist guard on write subcommands. Run: load `.env`, then `BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/`.
 - **Compare diffs:** `compare --diff` is rendered from JSON, because `/compare/diff` returns 406 to text/plain. The `--stat` counts come from JSON fetched with `contextLines=0`.
 - **PR view:** it shows no comment or task counts. The single-PR endpoint returns null `properties`; only the list endpoint has them.
 - **PR comments:** bodies are printed in full, never truncated. For a 16-thread PR that is about 18 KB, against 146 KB raw.

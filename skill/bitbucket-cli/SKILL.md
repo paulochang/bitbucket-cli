@@ -6,6 +6,7 @@ description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucke
 # bbs CLI (Bitbucket Data Center 8.19.29, REST 1.0)
 
 Source: `/path/to/bitbucket-cli`. Reinstall after code changes with `go install ./cmd/bbs` (installs to `~/go/bin`, which is on PATH). This skill file lives in the repo at `skill/bitbucket-cli/` and `~/.claude/skills/bitbucket-cli` is a symlink to it, so edit it there and commit.
+Live read-only tests: BBS_LIVE=1 go test -tags live ./cmd/bbs/ (with env loaded)
 
 ## Configuration
 
@@ -30,7 +31,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs me` / `bbs serverinfo` | Auth and connectivity check |
 | `bbs project list [--filter T]` / `bbs repo list [--project P] [--filter T]` | Discovery (many repos: filter) |
 | `bbs repo view [R]` | Default branch, clone URLs, flags |
-| `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH]` | PRs of one repo |
+| `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column) |
 | `bbs pr list --role author\|reviewer\|participant [--state S]` | Dashboard across all repos (adds REPO column, no repo arg) |
 | `bbs pr view [R] ID` | `key: value` lines incl. reviewers and merge status (`merge: blocked conflicted`, from canMerge/conflicted/vetoes), then description |
 | `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list / commits |
