@@ -118,6 +118,14 @@ func moreHint(next *int) {
 	}
 }
 
+// moreHintErr is moreHint for --json/--raw output: the hint goes to stderr so
+// stdout stays valid JSON.
+func moreHintErr(next *int) {
+	if next != nil {
+		fmt.Fprintf(os.Stderr, "(more: --start %d)\n", *next)
+	}
+}
+
 // emitList handles --json/--raw output for list commands: prints the values as a
 // JSON array (pruned unless --raw; "(more: --start N)" goes to stderr so stdout
 // stays valid JSON) and returns true. In text mode it returns false and the
@@ -137,9 +145,7 @@ func (c *common) emitList(vals []json.RawMessage, next *int) (bool, error) {
 	if err := c.printJSON(arr); err != nil {
 		return true, err
 	}
-	if next != nil {
-		fmt.Fprintf(os.Stderr, "(more: --start %d)\n", *next)
-	}
+	moreHintErr(next)
 	return true, nil
 }
 
