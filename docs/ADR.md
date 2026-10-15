@@ -82,7 +82,10 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 
 ## TRADEOFFS
 - **Write commands:** they are tested only with httptest, never against the live server, to keep the live server safe.
-- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) runs every read command against the real server, read-only, with a denylist guard on write subcommands. Run: load `.env`, then `BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/`.
+- **Tests:**
+  - Unit tests (`go test ./...`) use `httptest` fakes and need no network.
+  - The live suite, `cmd/bbs/live_test.go` (build tag `live`), runs every read command against the real server. It builds the binary once, uses a temporary config and a neutral working directory, and a denylist guard refuses write subcommands. Run: load `.env`, then `BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 8s).
+  - Its fixtures (ZETA/zeta-marketplace PR 9, ACME/acme-site PR 4711) are live data and may change; `BBS_LIVE_REPO`, `BBS_LIVE_PR`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH` override them.
 - **Compare diffs:** `compare --diff` is rendered from JSON, because `/compare/diff` returns 406 to text/plain. The `--stat` counts come from JSON fetched with `contextLines=0`.
 - **PR view:** it shows no comment or task counts. The single-PR endpoint returns null `properties`; only the list endpoint has them.
 - **PR comments:** bodies are printed in full, never truncated. For a 16-thread PR that is about 18 KB, against 146 KB raw.
@@ -93,7 +96,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 - **Ambiguities and untested paths:**
   - A lone `file ls X` reads X as a path inside a clone, but as a repo outside one.
   - A ref name that looks like hex is taken as a commit hash.
-  - Build status with actual results has not been tested live.
+  - Not exercised live, because the fixture repo lacks the data: build status and tags with results, and compare counts between branches that differ.
 
 ## PHILOSOPHY
 - **Every output byte must earn its place.** Agents read the default output; JSON is an escape hatch, not the norm.

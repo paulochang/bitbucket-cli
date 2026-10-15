@@ -6,7 +6,7 @@ description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucke
 # bbs CLI (Bitbucket Data Center 8.19.29, REST 1.0)
 
 Source: `/path/to/bitbucket-cli`. Reinstall after code changes with `go install ./cmd/bbs` (installs to `~/go/bin`, which is on PATH). This skill file lives in the repo at `skill/bitbucket-cli/` and `~/.claude/skills/bitbucket-cli` is a symlink to it, so edit it there and commit.
-Live read-only tests: BBS_LIVE=1 go test -tags live ./cmd/bbs/ (with env loaded)
+Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live read-only suite: `set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 8s; it refuses write subcommands). If its fixtures change, override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
 ## Configuration
 
@@ -78,7 +78,7 @@ These change the shared server: `pr create`, `pr comment`, `pr approve`, `pr una
 ## Known gaps
 
 - Write commands are covered by `httptest` tests only, never run against the live server.
-- `build status` with populated builds is untested live (only the `(none)` case).
+- Untested live because the fixture repo lacks the data: `build status` and `tag list` with results (only `(none)` was seen), and `compare` between branches that actually differ (only success was checked, not the counts).
 - No `branch list --details`.
 - `compare --diff` is rendered client-side from JSON (the server returns 406 for text there) and omits "No newline at end of file"; `pr diff` and `commit diff` are the server's own text diff.
 - `compare --stat` shows counts but not ADD/MODIFY types; plain `compare` shows types.
