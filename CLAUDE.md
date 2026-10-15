@@ -1,0 +1,90 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+`bbs` is a token-efficient CLI, built mainly for AI agents, for a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git). Go 1.27, standard library only: don't add dependencies. Design decisions and observed server behaviour are recorded in `docs/ADR.md`; read it before changing how a command talks to the server.
+
+## Commands
+
+```bash
+go build ./... && go vet ./... && go vet -tags live ./...   # vet the live suite too; it has its own build tag
+gofmt -l .                                                  # must print nothing
+go test ./...                                               # unit tests, httptest fakes, no network
+go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
+go install ./cmd/bbs                                        # reinstall ~/go/bin/bbs (on PATH) after any change
+
+# Live read-only suite against the real server (about 8s). -count=1 skips cached results.
+set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
+```
+
+The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
+
+To try a command against the server, source the env by absolute path and don't `cd`: the working directory decides which repo is inferred.
+`set -a && . /path/to/bitbucket-cli/.env && set +a && bbs pr view ACME/acme-site 4711`
+
+## Hard rules
+
+- **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
+- **Treat the live server as production.** Only run read commands against it. Never run `pr create|comment|approve|unapprove|needs-work|merge|decline` as a test. Write commands are tested with httptest only.
+- **Commit messages:** one line, no body, no trailers, no ticket prefix.
+
+## Codebase index
+
+The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `search_graph` → `trace_path` / `get_code_snippet` for "where is X / who calls Y" before grepping. The index also holds a copy of the ADR (`manage_adr`):
+- When `docs/ADR.md` changes, update the matching section with `mode: set_sections`.
+- The index copy has an 8000-character limit, so it is a condensed version.
+- Keep the same section names: PURPOSE, STACK, ARCHITECTURE, PATTERNS, TRADEOFFS, PHILOSOPHY.
+
+## Architecture
+
+- **Command registry (`cmd/bbs/main.go`):**
+  - Each command file (`core.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `search.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
+  - `main.go` builds the top-level and per-group help from that registry, so adding a command never touches `main.go`. `usage` is the help text, so keep it accurate.
+  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`.
+- **Per-command plumbing (`cmd/bbs/util.go`):**
+  - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`.
+  - `parse` accepts flags and positionals in any order.
+  - `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`.
+  - `common.client()` loads config and builds the HTTP client.
+  - Output goes through `emitList`/`printTSV`/`kv`, and `prune` builds the `--json` output.
+- **Repo argument:**
+  - `repoArg` and `repoArgN(pos, n)` treat a positional as `PROJ/repo` only when there are n+1 positionals. Otherwise the repo comes from `git remote get-url origin` (`inferRepo`/`parseRemote`).
+  - Because of this, branch-like values go in flags (`--at`, `--branch`, `--from`, `--to`), never positionals.
+- **`internal/client`:**
+  - `Get`, `GetPaged` (follows `nextPageStart`, 100 per page, up to `--limit`), `GetText` (`/raw/`), `GetPlain`, `Post`, `Put` and `Delete`.
+  - `GetPlain` fetches text diffs and must send exactly `Accept: text/plain`, or the server returns JSON or 406.
+  - Errors decode to `error: bitbucket: HTTP <code>: msg`, and HTML 404s get friendlier messages.
+  - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
+- **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`.
+
+### Server quirks that shape the code
+
+Details are in the ADR PATTERNS section.
+
+- **Commit diffs:** commit changes and diffs need `since=<first parent>`, or they come back empty.
+- **Compare:** the compare API's `from`/`to` are inverted; `compare` swaps them so the CLI keeps git's meaning. The API returns JSON only, so `compare --diff` is rendered client-side in `commit.go`.
+- **PR comments:** inline anchors come from each activity's `commentAnchor`, not from the comment object.
+
+## Output contract
+
+The skill documents this contract to agents, so any change to it is user-facing.
+
+- **Default output:** lean TSV with one header line, or `key: value` lines.
+  - Dates are `YYYY-MM-DD` and hashes are 11 characters.
+  - Truncated lists end with `(more: --start N)`, where N is the server's `nextPageStart` unchanged. Never truncate silently.
+- **`--json` and `--raw`:** `--json` is pruned and `--raw` is the full response. In both modes the more-hint goes to stderr.
+- **Exit codes:** 1 for API errors, 2 for usage errors. Usage errors print a single line, not the full help.
+
+## Tests
+
+- **Fake servers:** unit tests run `run([]string{...})` in-process via `capture`/`runOut` against one of two httptest servers.
+  - `newFake` in `code_test.go` is keyed by path. A `text:` body is served only to `Accept: text/plain`; `text:\x00` does the reverse.
+  - `prServer` in `pr_test.go` is keyed by `"METHOD path"` and records request bodies, which is how the write commands are checked.
+  - Both set `BITBUCKET_URL`, `BITBUCKET_TOKEN` and a temporary `BITBUCKET_CONFIG`, which also keeps the context-path cache out of `~`.
+- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands. Add any new write subcommand to `liveDenied` and to the list in `TestLiveGuardDeniesWrites`.
+
+## Keep in sync when behaviour changes
+
+- `skill/bitbucket-cli/SKILL.md`: `~/.claude/skills/bitbucket-cli` is a symlink to this directory, so edit it here. It records measured output, not assumptions; check claims against the live server.
+- `docs/ADR.md` and the index ADR copy.
+- Reinstall the binary with `go install ./cmd/bbs`.
