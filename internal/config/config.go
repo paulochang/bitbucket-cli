@@ -1,0 +1,81 @@
+// Package config loads connection settings from env vars or a 0600 file.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type Config struct {
+	URL      string `json:"url"`
+	Token    string `json:"token,omitempty"`
+	Insecure bool   `json:"insecure,omitempty"`
+	CAFile   string `json:"ca_file,omitempty"`
+}
+
+func dir() (string, error) {
+	if p := os.Getenv("BITBUCKET_CONFIG"); p != "" {
+		return filepath.Dir(p), nil
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, ".config", "bitbucket-cli"), nil
+}
+
+// Path returns the config file location (BITBUCKET_CONFIG or ~/.config/bitbucket-cli/config.json).
+func Path() (string, error) {
+	if p := os.Getenv("BITBUCKET_CONFIG"); p != "" {
+		return p, nil
+	}
+	d, err := dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "config.json"), nil
+}
+
+// CachePath returns the detected-base-URL cache file (cache.json next to the config file).
+func CachePath() string {
+	d, err := dir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "cache.json")
+}
+
+// Load reads the config file (if present) and overlays environment variables.
+func Load() (*Config, error) {
+	c := &Config{}
+	p, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(p)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(data, c); err != nil {
+			return nil, errors.New("invalid config file " + p + ": " + err.Error())
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	if v := os.Getenv("BITBUCKET_URL"); v != "" {
+		c.URL = v
+	}
+	if v := os.Getenv("BITBUCKET_TOKEN"); v != "" {
+		c.Token = v
+	}
+	if v := os.Getenv("BITBUCKET_CA_FILE"); v != "" {
+		c.CAFile = v
+	}
+	if v := os.Getenv("BITBUCKET_INSECURE"); v == "1" || strings.EqualFold(v, "true") {
+		c.Insecure = true
+	}
+	c.URL = strings.TrimRight(c.URL, "/")
+	return c, nil
+}

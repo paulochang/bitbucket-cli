@@ -1,0 +1,342 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+type prReq struct{ method, path, query, body string }
+
+// prServer serves canned JSON by "METHOD path" and records every request.
+func prServer(t *testing.T, routes map[string]string) (*[]prReq, func()) {
+	t.Helper()
+	var reqs []prReq
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		reqs = append(reqs, prReq{r.Method, r.URL.Path, r.URL.RawQuery, string(b)})
+		if r.URL.Path == "/rest/api/1.0/application-properties" {
+			w.Header().Set("X-AUSERNAME", "alice.example")
+			w.Write([]byte(`{}`))
+			return
+		}
+		if body, ok := routes[r.Method+" "+r.URL.Path]; ok {
+			if strings.HasPrefix(body, "text:") {
+				w.Header().Set("Content-Type", "text/plain")
+				body = body[5:]
+			}
+			w.Write([]byte(body))
+			return
+		}
+		w.WriteHeader(404)
+		w.Write([]byte(`{"errors":[{"message":"no route"}]}`))
+	}))
+	t.Setenv("BITBUCKET_URL", srv.URL)
+	t.Setenv("BITBUCKET_TOKEN", "tok")
+	t.Setenv("BITBUCKET_CONFIG", t.TempDir()+"/config.json")
+	return &reqs, srv.Close
+}
+
+const prPath = "/rest/api/1.0/projects/P/repos/r/pull-requests"
+
+func find(reqs []prReq, method, path string) *prReq {
+	for i := range reqs {
+		if reqs[i].method == method && reqs[i].path == path {
+			return &reqs[i]
+		}
+	}
+	return nil
+}
+
+func TestPrRewriteAndStat(t *testing.T) {
+	d := "diff --git src://a.txt dst://a.txt\nindex 1..2 100644\n--- src://a.txt\n+++ dst://a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n--- not a header\ndiff --git src://b dst://b2\n--- /dev/null\n+++ dst://b2\n@@ -0,0 +1 @@\n+x\n"
+	out := prRewriteDiff(d)
+	if !strings.Contains(out, "diff --git a/a.txt b/a.txt\n") || !strings.Contains(out, "--- a/a.txt\n+++ b/a.txt\n") || !strings.Contains(out, "--- /dev/null\n+++ b/b2") {
+		t.Fatal(out)
+	}
+	if strings.Contains(out, "src://") || strings.Contains(out, "dst://") {
+		t.Fatal(out)
+	}
+	want := "+1 -2 a.txt\n+1 -0 b2\n2 files, +2 -2\n"
+	if got := prDiffStat(out); got != want {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestPrListRepoAndDashboard(t *testing.T) {
+	item := `{"id":7,"title":"T","state":"OPEN","draft":true,"updatedDate":1781280768647,"author":{"user":{"name":"al"}},
+	"fromRef":{"displayId":"f"},"toRef":{"displayId":"main","repository":{"slug":"r","project":{"key":"P"}}},
+	"reviewers":[{"user":{"name":"a"},"status":"APPROVED"},{"user":{"name":"b"},"status":"NEEDS_WORK"},{"user":{"name":"c"},"status":"UNAPPROVED"}]}`
+	page := `{"values":[` + item + `],"isLastPage":true}`
+	reqs, done := prServer(t, map[string]string{"GET " + prPath: page, "GET /rest/api/1.0/dashboard/pull-requests": page})
+	defer done()
+	out := capture(func() {
+		if err := prList([]string{"P/r", "--state", "all", "--author", "al", "--at", "main"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "7\tal\tOPEN\tf>main\t1/3ok,1nw\t") || !strings.HasSuffix(out, "\t[draft] T\n") {
+		t.Fatalf("%q", out)
+	}
+	q := (*reqs)[len(*reqs)-1].query
+	for _, w := range []string{"state=ALL", "username.1=al", "role.1=AUTHOR", "at=refs%2Fheads%2Fmain"} {
+		if !strings.Contains(q, w) {
+			t.Errorf("query %q lacks %s", q, w)
+		}
+	}
+	out = capture(func() {
+		if err := prList([]string{"--role", "reviewer"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.HasPrefix(out, "ID\tREPO\tAUTHOR\tFROM>TO") || !strings.Contains(out, "7\tP/r\tal\tf>main") {
+		t.Fatalf("%q", out)
+	}
+	if q := (*reqs)[len(*reqs)-1].query; !strings.Contains(q, "role=REVIEWER") || !strings.Contains(q, "state=OPEN") {
+		t.Fatal(q)
+	}
+	if err := prList([]string{"P/r", "--role", "author"}); err == nil {
+		t.Fatal("repo+role must be rejected")
+	}
+}
+
+func TestPrViewAndComments(t *testing.T) {
+	pr := `{"id":9,"version":3,"title":"Ti","state":"OPEN","draft":false,"description":"line1\nline2","createdDate":1781280768647,"updatedDate":1781280768647,
+	"author":{"user":{"name":"me"}},"fromRef":{"displayId":"f"},"toRef":{"displayId":"main"},
+	"reviewers":[{"user":{"name":"x"},"status":"APPROVED"}]}`
+	acts := `{"isLastPage":true,"values":[
+	{"action":"COMMENTED","commentAction":"DELETED","createdDate":1781280769000,"comment":{"id":3,"text":"gone","createdDate":1781280768000,"author":{"name":"x"}}},
+	{"action":"APPROVED","createdDate":1781280768999,"user":{"name":"x"}},
+	{"action":"COMMENTED","commentAction":"ADDED","createdDate":1781280768500,"comment":{"id":2,"text":"reply","createdDate":1781280768500,"author":{"name":"me"}}},
+	{"action":"COMMENTED","commentAction":"ADDED","createdDate":1781280768100,"comment":{"id":1,"text":"first\nsecond","severity":"BLOCKER","state":"OPEN","createdDate":1781280768100,"author":{"name":"x"},
+	  "anchor":{"path":"a/b.go","line":12},"comments":[{"id":2,"text":"reply","createdDate":1781280768500,"author":{"name":"me"}}]}},
+	{"action":"COMMENTED","commentAction":"ADDED","createdDate":1781280768000,"comment":{"id":3,"text":"gone","createdDate":1781280768000,"author":{"name":"x"}}}
+	]}`
+	_, done := prServer(t, map[string]string{
+		"GET " + prPath + "/9":            pr,
+		"GET " + prPath + "/9/merge":      `{"canMerge":false,"conflicted":true,"vetoes":[{"summaryMessage":"needs build"}]}`,
+		"GET " + prPath + "/9/activities": acts,
+	})
+	defer done()
+	out := capture(func() {
+		if err := prView([]string{"P/r", "9"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, w := range []string{"pr: 9\n", "reviewers: x:APPROVED\n", "merge: blocked conflicted: needs build\n", "\n\nline1\nline2\n"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("view lacks %q in %q", w, out)
+		}
+	}
+	out = capture(func() {
+		if err := prComments([]string{"P/r", "#9"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want := "#1 x 2026-06-12 a/b.go:12 TASK OPEN: first\n  second\n  #2 me 2026-06-12: reply\n"
+	if out != want {
+		t.Fatalf("\n got %q\nwant %q", out, want)
+	}
+	out = capture(func() { prComments([]string{"P/r", "9", "--all"}) })
+	if !strings.Contains(out, "- 2026-06-12 APPROVED x\n") || strings.Count(out, "#2 ") != 1 {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestPrDiffPath(t *testing.T) {
+	one := "diff --git src://src/a b.go dst://src/a b.go\n--- src://src/a b.go\n+++ dst://src/a b.go\n@@ -1 +1 @@\n-c\n+d\n"
+	reqs, done := prServer(t, map[string]string{
+		"GET " + prPath + "/9.diff":            "text:diff --git src://x dst://x\n",
+		"GET " + prPath + "/9/diff/src/a b.go": "text:" + one,
+	})
+	defer done()
+	out := capture(func() {
+		if err := prDiff([]string{"P/r", "9", "--path", "src/a b.go", "--context", "1"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.HasPrefix(out, "diff --git a/src/a b.go b/src/a b.go\n--- a/src/a b.go\n+++ b/src/a b.go\n") {
+		t.Fatalf("%q", out)
+	}
+	if r := (*reqs)[len(*reqs)-1]; r.query != "contextLines=1" || !strings.HasSuffix(r.path, "/9/diff/src/a b.go") {
+		t.Fatal(r)
+	}
+	if out := capture(func() { prDiff([]string{"P/r", "9"}) }); !strings.HasPrefix(out, "diff --git a/x b/x\n") {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestPrChangesCommits(t *testing.T) {
+	_, done := prServer(t, map[string]string{
+		"GET " + prPath + "/9/changes": `{"isLastPage":true,"values":[{"type":"MODIFY","path":{"toString":"a"}},{"type":"MOVE","path":{"toString":"b"},"srcPath":{"toString":"c"}}]}`,
+		"GET " + prPath + "/9/commits": `{"isLastPage":true,"values":[{"id":"0123456789abcdef","authorTimestamp":1781280768647,"author":{"name":"me"},"message":"hi\nbody"}]}`,
+	})
+	defer done()
+	if out := capture(func() { prChanges([]string{"P/r", "9"}) }); out != "MODIFY a\nMOVE c -> b\n" {
+		t.Fatalf("%q", out)
+	}
+	if out := capture(func() { prCommits([]string{"P/r", "9"}) }); !strings.Contains(out, "0123456789a\t2026-06-12\tme\thi body\n") {
+		t.Fatalf("%q", out)
+	}
+}
+
+func prBody(t *testing.T, r *prReq) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(r.body), &m); err != nil {
+		t.Fatal(r.body, err)
+	}
+	return m
+}
+
+func TestPrCreate(t *testing.T) {
+	reqs, done := prServer(t, map[string]string{
+		"GET /rest/api/1.0/projects/P/repos/r/default-branch": `{"id":"refs/heads/develop"}`,
+		"POST " + prPath: `{"id":12,"links":{"self":[{"href":"https://h/pull-requests/12"}]}}`,
+	})
+	defer done()
+	out := capture(func() {
+		if err := prCreate([]string{"P/r", "--from", "feature/x", "--title", "T", "--reviewer", "a", "--reviewer", "b", "--draft"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if out != "created #12 https://h/pull-requests/12\n" {
+		t.Fatalf("%q", out)
+	}
+	b := prBody(t, find(*reqs, "POST", prPath))
+	if b["fromRef"].(map[string]any)["id"] != "refs/heads/feature/x" || b["toRef"].(map[string]any)["id"] != "refs/heads/develop" ||
+		b["draft"] != true || len(b["reviewers"].([]any)) != 2 || b["title"] != "T" {
+		t.Fatal(b)
+	}
+	if err := prCreate([]string{"P/r", "--title", "T"}); err == nil {
+		t.Fatal("--from required")
+	}
+}
+
+func TestPrComment(t *testing.T) {
+	reqs, done := prServer(t, map[string]string{"POST " + prPath + "/9/comments": `{"id":345}`})
+	defer done()
+	out := capture(func() {
+		if err := prComment([]string{"P/r", "9", "--body", "x", "--file", "a.go", "--line", "5", "--line-type", "removed", "--reply", "7", "--task"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if out != "commented #345\n" {
+		t.Fatalf("%q", out)
+	}
+	b := prBody(t, find(*reqs, "POST", prPath+"/9/comments"))
+	an := b["anchor"].(map[string]any)
+	if b["severity"] != "BLOCKER" || b["parent"].(map[string]any)["id"] != float64(7) || an["lineType"] != "REMOVED" || an["fileType"] != "FROM" || an["line"] != float64(5) {
+		t.Fatal(b)
+	}
+	if err := prComment([]string{"P/r", "9", "--body", "x", "--file", "a.go"}); err == nil {
+		t.Fatal("--file needs --line")
+	}
+}
+
+func TestPrReviewMergeDecline(t *testing.T) {
+	reqs, done := prServer(t, map[string]string{
+		"GET /rest/api/1.0/users/alice.example":           `{"slug":"alice.example"}`,
+		"PUT " + prPath + "/9/participants/alice.example": `{"status":"NEEDS_WORK"}`,
+		"GET " + prPath + "/9":                          `{"id":9,"version":4}`,
+		"POST " + prPath + "/9/merge":                   `{"state":"MERGED"}`,
+		"POST " + prPath + "/9/decline":                 `{"state":"DECLINED"}`,
+	})
+	defer done()
+	if out := capture(func() {
+		if err := prReview("needs-work", "NEEDS_WORK", "needs-work", []string{"P/r", "9"}); err != nil {
+			t.Fatal(err)
+		}
+	}); out != "needs-work #9\n" {
+		t.Fatalf("%q", out)
+	}
+	if b := prBody(t, find(*reqs, "PUT", prPath+"/9/participants/alice.example")); b["status"] != "NEEDS_WORK" || b["approved"] != false {
+		t.Fatal(b)
+	}
+	if out := capture(func() {
+		if err := prMerge([]string{"P/r", "9", "--strategy", "squash", "--message", "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}); out != "merged #9\n" {
+		t.Fatalf("%q", out)
+	}
+	m := find(*reqs, "POST", prPath+"/9/merge")
+	if m.query != "version=4" || prBody(t, m)["strategyId"] != "squash" || prBody(t, m)["message"] != "m" {
+		t.Fatal(m)
+	}
+	if out := capture(func() { prDecline([]string{"P/r", "9"}) }); out != "declined #9\n" {
+		t.Fatalf("%q", out)
+	}
+	if d := find(*reqs, "POST", prPath+"/9/decline"); d.query != "version=4" {
+		t.Fatal(d)
+	}
+}
+
+func TestPrCommentsActivityAnchor(t *testing.T) {
+	acts := `{"isLastPage":true,"values":[
+	{"action":"COMMENTED","commentAction":"EDITED","createdDate":2,"comment":{"id":1,"text":"edited  \nmore","createdDate":1,"threadResolved":true,"author":{"name":"x"}}},
+	{"action":"COMMENTED","commentAction":"ADDED","createdDate":1,"commentAnchor":{"path":"s/A.java","line":7,"fileType":"FROM","orphaned":true},"comment":{"id":1,"text":"orig","createdDate":1,"author":{"name":"x"}}}
+	]}`
+	_, done := prServer(t, map[string]string{"GET " + prPath + "/9/activities": acts})
+	defer done()
+	out := capture(func() {
+		if err := prComments([]string{"P/r", "9"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want := "#1 x " + day(1) + " s/A.java:7 (old) (outdated) [resolved]: edited\n  more\n"
+	if out != want {
+		t.Fatalf("\n got %q\nwant %q", out, want)
+	}
+}
+
+func TestHelpFlags(t *testing.T) {
+	for _, a := range [][]string{{"pr", "--help"}, {"pr", "-h"}, {"help", "pr"}, {"pr", "diff", "-h"}, {"search", "-h"}} {
+		var err error
+		out := capture(func() { err = run(a) })
+		if err != nil && err != flag.ErrHelp {
+			t.Errorf("%v: %v", a, err)
+		}
+		if out == "" {
+			t.Errorf("%v: %q", a, out)
+		}
+		if strings.Contains(out, "unknown") || strings.Contains(out, "Commands:") {
+			t.Errorf("%v dumped full usage: %q", a, out)
+		}
+	}
+	out := capture(func() { run([]string{"search", "-h"}) })
+	if !strings.Contains(out, "--limit") || !strings.Contains(out, "files") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestPrDiffEmptyPathHint(t *testing.T) {
+	_, done := prServer(t, map[string]string{
+		"GET " + prPath + "/9.diff":           "text:",
+		"GET " + prPath + "/9/diff/.lsp.json": "text:",
+	})
+	defer done()
+	out := capture(func() { prDiff([]string{"P/r", "9", "--path", ".lsp.json"}) })
+	if out != "(no diff for .lsp.json; paths are repo-relative, see 'bbs pr changes')\n" {
+		t.Fatalf("%q", out)
+	}
+	if out := capture(func() { prDiff([]string{"P/r", "9"}) }); out != "(no diff)\n" {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestUnknownCommandOneLine(t *testing.T) {
+	err := run([]string{"nosuch"})
+	if err == nil || err.Error() != `unknown command "nosuch" (run 'bbs --help')` || !errors.As(err, new(unknownError)) {
+		t.Fatalf("%v", err)
+	}
+	err = prMain([]string{"x"})
+	if !errors.As(err, new(unknownError)) || !strings.HasPrefix(err.Error(), `unknown subcommand "x" for pr (approve|`) {
+		t.Fatalf("%v", err)
+	}
+}

@@ -1,0 +1,377 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/paulochang/bitbucket-cli/internal/client"
+	"github.com/paulochang/bitbucket-cli/internal/config"
+)
+
+// common holds flags shared by every command.
+type common struct {
+	json     bool
+	raw      bool
+	insecure bool
+	caFile   string
+}
+
+// newFlags creates a FlagSet with the common flags (--json --raw --insecure --ca-file).
+func newFlags(name string) (*flag.FlagSet, *common) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {} // -h is handled in parse (stdout, exit 0); errors stay terse
+	c := &common{}
+	fs.BoolVar(&c.json, "json", false, "print compact JSON (noise pruned)")
+	fs.BoolVar(&c.raw, "raw", false, "print the full unmodified JSON response")
+	fs.BoolVar(&c.insecure, "insecure", false, "skip TLS verification")
+	fs.StringVar(&c.caFile, "ca-file", "", "extra CA bundle (PEM)")
+	return fs, c
+}
+
+// parse allows flags and positionals to be interleaved and returns the positionals.
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			if err == flag.ErrHelp {
+				flagUsage(fs)
+			}
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return pos, nil
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+// client builds the API client from config/env plus the common flags.
+func (c *common) client() (*client.Client, error) {
+	if c.raw {
+		c.json = true
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	if c.insecure {
+		cfg.Insecure = true
+	}
+	if c.caFile != "" {
+		cfg.CAFile = c.caFile
+	}
+	return client.New(cfg)
+}
+
+// subs maps subcommand names to run funcs (see dispatch).
+type subs map[string]func(args []string) error
+
+// dispatch runs args[0] from the subcommand map, or returns a usageError listing the choices.
+func dispatch(cmdName string, m subs, args []string) error {
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	if len(args) == 0 {
+		return usageError(cmdName + ": missing subcommand (" + strings.Join(names, "|") + ")")
+	}
+	if isHelpArg(args[0]) {
+		if c, ok := registry[cmdName]; ok {
+			fmt.Print(groupUsage(c))
+		}
+		return nil
+	}
+	f, ok := m[args[0]]
+	if !ok {
+		return unknownError(fmt.Sprintf("unknown subcommand %q for %s (%s)", args[0], cmdName, strings.Join(names, "|")))
+	}
+	return f(args[1:])
+}
+
+// paging holds the --limit/--start flag values.
+type paging struct{ limit, start int }
+
+// pageFlags registers --limit (default 25; 0 = all) and --start on fs.
+func pageFlags(fs *flag.FlagSet) *paging {
+	p := &paging{}
+	fs.IntVar(&p.limit, "limit", 25, "max results (0 = all)")
+	fs.IntVar(&p.start, "start", 0, "offset to start from")
+	return p
+}
+
+// moreHint prints "(more: --start N)" as the last stdout line when next != nil.
+func moreHint(next *int) {
+	if next != nil {
+		fmt.Printf("(more: --start %d)\n", *next)
+	}
+}
+
+// emitList handles --json/--raw output for list commands: prints the values as a
+// JSON array (pruned unless --raw; "(more: --start N)" goes to stderr so stdout
+// stays valid JSON) and returns true. In text mode it returns false and the
+// caller prints rows with printTSV followed by moreHint(next).
+func (c *common) emitList(vals []json.RawMessage, next *int) (bool, error) {
+	if !c.json && !c.raw {
+		return false, nil
+	}
+	arr := make([]any, 0, len(vals))
+	for _, v := range vals {
+		var x any
+		if err := json.Unmarshal(v, &x); err != nil {
+			return true, err
+		}
+		arr = append(arr, x)
+	}
+	if err := c.printJSON(arr); err != nil {
+		return true, err
+	}
+	if next != nil {
+		fmt.Fprintf(os.Stderr, "(more: --start %d)\n", *next)
+	}
+	return true, nil
+}
+
+// printJSON writes compact JSON, pruned unless --raw was given.
+func (c *common) printJSON(v any) error {
+	if !c.raw {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		var generic any
+		if err := json.Unmarshal(b, &generic); err != nil {
+			return err
+		}
+		if v = prune(generic); v == nil {
+			v = map[string]any{}
+		}
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	return nil
+}
+
+// printTSV prints a header line then tab-separated rows (no padding); "(none)" if no rows.
+func printTSV(header []string, rows [][]string) {
+	if len(rows) == 0 {
+		fmt.Println("(none)")
+		return
+	}
+	fmt.Println(strings.Join(header, "\t"))
+	for _, r := range rows {
+		for i := range r {
+			r[i] = oneLine(r[i])
+		}
+		fmt.Println(strings.Join(r, "\t"))
+	}
+}
+
+// oneLine collapses all whitespace (tabs, newlines) to single spaces.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// trim shortens s to n runes, appending "..." when cut.
+func trim(s string, n int) string {
+	r := []rune(oneLine(s))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n-3]) + "..."
+}
+
+// day formats epoch milliseconds as YYYY-MM-DD (local time); "" for 0.
+func day(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Format("2006-01-02")
+}
+
+// kv prints "key: value" lines, skipping empty values.
+func kv(pairs ...string) {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			fmt.Printf("%s: %s\n", pairs[i], pairs[i+1])
+		}
+	}
+}
+
+// str returns the value at path in a decoded JSON object as a single-line string ("" if absent).
+func str(m map[string]any, path ...string) string {
+	var cur any = m
+	for _, p := range path {
+		mm, ok := cur.(map[string]any)
+		if !ok {
+			return ""
+		}
+		cur = mm[p]
+	}
+	switch v := cur.(type) {
+	case nil:
+		return ""
+	case string:
+		return oneLine(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// decode unmarshals a RawMessage into a generic object.
+func decode(raw json.RawMessage) map[string]any {
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+// noisyKeys carry no information for a reader; --json drops them, --raw keeps everything.
+var noisyKeys = map[string]bool{"links": true, "link": true, "avatarUrl": true, "avatarUrls": true, "hierarchyId": true, "statusMessage": true}
+
+// prune removes noisy keys, nulls and empty strings/arrays/objects, and collapses
+// nested "project" objects to their key and "repository" objects to "PROJ/slug".
+func prune(v any) any { return pruneKey("", v) }
+
+func pruneKey(key string, v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		if key == "repository" || key == "origin" {
+			if s := repoString(t); s != "" {
+				return s
+			}
+		}
+		if key == "project" {
+			if k, ok := t["key"].(string); ok && k != "" {
+				return k
+			}
+		}
+		for k, x := range t {
+			if noisyKeys[k] {
+				delete(t, k)
+				continue
+			}
+			if x = pruneKey(k, x); x == nil {
+				delete(t, k)
+			} else {
+				t[k] = x
+			}
+		}
+		if len(t) == 0 {
+			return nil
+		}
+	case []any:
+		out := t[:0]
+		for _, x := range t {
+			if x = pruneKey(key, x); x != nil {
+				out = append(out, x)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case string:
+		if t == "" {
+			return nil
+		}
+	}
+	return v
+}
+
+func repoString(m map[string]any) string {
+	slug, _ := m["slug"].(string)
+	p, _ := m["project"].(map[string]any)
+	k, _ := p["key"].(string)
+	if slug == "" || k == "" {
+		return ""
+	}
+	return k + "/" + slug
+}
+
+// repoArg takes the repo from pos[0] when it looks like PROJ/repo (exactly one
+// "/", no spaces, no scheme, both parts non-empty), else infers it from
+// `git remote get-url origin`. rest is pos minus the consumed repo spec.
+// There is no -R flag: commands that take branch-like positionals (feature/x)
+// must take them via flags so they are never mistaken for a repo.
+func repoArg(pos []string) (proj, slug string, rest []string, err error) {
+	if len(pos) > 0 && isRepoSpec(pos[0]) {
+		i := strings.Index(pos[0], "/")
+		return pos[0][:i], pos[0][i+1:], pos[1:], nil
+	}
+	return inferRepo(pos)
+}
+
+// repoArgN is repoArg for commands with n required non-repo positionals (paths,
+// refs, hashes), which may themselves contain a single "/" (src/main.go).
+// len(pos)==n+1: pos[0] must be PROJ/repo. len(pos)==n: infer from git origin.
+// Anything else is a usage error. rest is pos minus the repo spec.
+func repoArgN(pos []string, n int) (proj, slug string, rest []string, err error) {
+	switch len(pos) {
+	case n + 1:
+		if !isRepoSpec(pos[0]) {
+			return "", "", pos, usageError(fmt.Sprintf("%q is not a PROJ/repo spec", pos[0]))
+		}
+		i := strings.Index(pos[0], "/")
+		return pos[0][:i], pos[0][i+1:], pos[1:], nil
+	case n:
+		return inferRepo(pos)
+	}
+	return "", "", pos, usageError(fmt.Sprintf("expected %d argument(s) after the optional PROJ/repo, got %d", n, len(pos)))
+}
+
+func inferRepo(pos []string) (proj, slug string, rest []string, err error) {
+	out, gerr := exec.Command("git", "remote", "get-url", "origin").Output()
+	if gerr != nil {
+		return "", "", pos, usageError("no PROJ/repo given and cannot infer it from 'git remote get-url origin'")
+	}
+	proj, slug, ok := parseRemote(strings.TrimSpace(string(out)))
+	if !ok {
+		return "", "", pos, usageError("cannot parse repo from git remote " + strings.TrimSpace(string(out)))
+	}
+	return proj, slug, pos, nil
+}
+
+func isRepoSpec(s string) bool {
+	if strings.Count(s, "/") != 1 || strings.ContainsAny(s, " \t:\\") || strings.HasPrefix(s, ".") {
+		return false
+	}
+	i := strings.Index(s, "/")
+	return i > 0 && i < len(s)-1
+}
+
+// parseRemote extracts PROJ and repo slug from ssh://, https:// or scp-like git remote URLs.
+func parseRemote(raw string) (proj, slug string, ok bool) {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	raw = strings.TrimSuffix(raw, ".git")
+	var path string
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", "", false
+		}
+		path = u.Path
+	} else if i := strings.Index(raw, ":"); i >= 0 {
+		path = raw[i+1:]
+	} else {
+		return "", "", false
+	}
+	segs := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+	if len(segs) < 2 {
+		return "", "", false
+	}
+	return segs[len(segs)-2], segs[len(segs)-1], true
+}

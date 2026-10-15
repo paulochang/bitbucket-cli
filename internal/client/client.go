@@ -1,0 +1,273 @@
+// Package client is a minimal Bitbucket Server/Data Center REST client.
+package client
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/paulochang/bitbucket-cli/internal/config"
+)
+
+var htmlTag = regexp.MustCompile(`(?s)<[^>]*>`)
+
+// API is the core REST prefix; pass paths like client.API+"/projects".
+const API = "/rest/api/1.0"
+
+type Client struct {
+	URL       string // configured URL (may lack the context path)
+	Token     string
+	CachePath string // where the detected base is cached ("" disables)
+	HTTP      *http.Client
+
+	base     string // resolved base incl. context path
+	username string // from X-AUSERNAME
+}
+
+// Error is a parsed Bitbucket error response.
+type Error struct {
+	Status   int
+	Messages []string
+	Raw      string
+	Path     string // request path (for "not found" context)
+}
+
+var (
+	prPathRe   = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)/pull-requests/(\d+)`)
+	repoPathRe = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)`)
+)
+
+// notFound describes what a bare (non-JSON) 404 was about, from the request path.
+func notFound(path string) string {
+	if m := prPathRe.FindStringSubmatch(path); m != nil {
+		return fmt.Sprintf("PR %s not found in %s/%s", m[3], m[1], m[2])
+	}
+	if m := repoPathRe.FindStringSubmatch(path); m != nil {
+		return fmt.Sprintf("not found: %s/%s", m[1], m[2])
+	}
+	if i := strings.Index(path, "/rest/"); i >= 0 {
+		path = path[i:]
+	}
+	return "not found: " + path
+}
+
+func (e *Error) Error() string {
+	parts := e.Messages
+	if len(parts) == 0 && e.Status == 404 && e.Path != "" && strings.Contains(e.Raw, "<") {
+		return "bitbucket: HTTP 404: " + notFound(e.Path)
+	}
+	if len(parts) == 0 {
+		msg := strings.Join(strings.Fields(htmlTag.ReplaceAllString(e.Raw, " ")), " ")
+		if len(msg) > 200 {
+			msg = msg[:200] + "..."
+		}
+		if msg == "" && e.Status == 401 {
+			msg = "unauthorized (check token)"
+		}
+		parts = []string{msg}
+	}
+	return fmt.Sprintf("bitbucket: HTTP %d: %s", e.Status, strings.Join(parts, "; "))
+}
+
+func New(cfg *config.Config) (*Client, error) {
+	if cfg.URL == "" {
+		return nil, fmt.Errorf("no Bitbucket URL configured (set BITBUCKET_URL)")
+	}
+	if cfg.Token == "" {
+		return nil, fmt.Errorf("no credentials configured (set BITBUCKET_TOKEN)")
+	}
+	tlsCfg := &tls.Config{InsecureSkipVerify: cfg.Insecure}
+	if cfg.CAFile != "" {
+		pem, err := os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no certificates found in %s", cfg.CAFile)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	return &Client{
+		URL:       strings.TrimRight(cfg.URL, "/"),
+		Token:     cfg.Token,
+		CachePath: config.CachePath(),
+		HTTP: &http.Client{
+			Timeout:   60 * time.Second,
+			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsCfg},
+		},
+	}, nil
+}
+
+// Do sends a JSON request. body and out may be nil. path starts with /rest/.
+func (c *Client) Do(method, path string, query url.Values, body, out any) error {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	data, err := c.request(method, path, query, rdr, body != nil, "application/json")
+	if err != nil {
+		return err
+	}
+	if out != nil && len(data) > 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+// Get decodes a JSON GET response into out.
+func (c *Client) Get(path string, query url.Values, out any) error {
+	return c.Do("GET", path, query, nil, out)
+}
+
+// GetText returns a GET body as a string (for .diff and /raw/ endpoints).
+func (c *Client) GetText(path string, query url.Values) (string, error) {
+	data, err := c.request("GET", path, query, nil, false, "text/plain, */*")
+	return string(data), err
+}
+
+// GetPlain is GetText with `Accept: text/plain` only. Bitbucket's /diff/{path}
+// endpoints return JSON when */* is also accepted.
+func (c *Client) GetPlain(path string, query url.Values) (string, error) {
+	data, err := c.request("GET", path, query, nil, false, "text/plain")
+	return string(data), err
+}
+
+// Post sends a JSON POST; body and out may be nil.
+func (c *Client) Post(path string, body, out any) error { return c.Do("POST", path, nil, body, out) }
+
+// Put sends a JSON PUT; body and out may be nil.
+func (c *Client) Put(path string, body, out any) error { return c.Do("PUT", path, nil, body, out) }
+
+// Delete sends a DELETE with an optional JSON body (some endpoints need one).
+func (c *Client) Delete(path string, query url.Values, body any) error {
+	return c.Do("DELETE", path, query, body, nil)
+}
+
+// GetPaged fetches a paged endpoint, following nextPageStart until limit values
+// are collected (limit 0 = all). next is non-nil when more results exist.
+func (c *Client) GetPaged(path string, query url.Values, limit, start int) (values []json.RawMessage, next *int, err error) {
+	const maxPage = 100
+	for {
+		size := maxPage
+		if limit > 0 && limit-len(values) < size {
+			size = limit - len(values)
+		}
+		q := url.Values{}
+		for k, v := range query {
+			q[k] = v
+		}
+		q.Set("start", strconv.Itoa(start))
+		q.Set("limit", strconv.Itoa(size))
+		var page struct {
+			Values        []json.RawMessage `json:"values"`
+			IsLastPage    bool              `json:"isLastPage"`
+			NextPageStart int               `json:"nextPageStart"`
+		}
+		if err = c.Get(path, q, &page); err != nil {
+			return nil, nil, err
+		}
+		values = append(values, page.Values...)
+		if page.IsLastPage || len(page.Values) == 0 {
+			return values, nil, nil
+		}
+		if page.NextPageStart <= start {
+			return values, nil, nil // server did not advance; avoid looping
+		}
+		start = page.NextPageStart
+		if limit > 0 && len(values) >= limit {
+			n := start
+			return values, &n, nil
+		}
+	}
+}
+
+// Username returns the authenticated user name (X-AUSERNAME response header).
+func (c *Client) Username() (string, error) {
+	if c.username == "" {
+		if _, err := c.request("GET", API+"/application-properties", nil, nil, false, "application/json"); err != nil {
+			return "", err
+		}
+	}
+	if c.username == "" {
+		return "", fmt.Errorf("bitbucket: server did not report X-AUSERNAME")
+	}
+	return c.username, nil
+}
+
+func (c *Client) request(method, path string, query url.Values, body io.Reader, hasBody bool, accept string) ([]byte, error) {
+	base, err := c.Base()
+	if err != nil {
+		return nil, err
+	}
+	u := base + path
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	req, err := http.NewRequest(method, u, body)
+	if err != nil {
+		return nil, err
+	}
+	if hasBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("X-Atlassian-Token", "no-check")
+	return c.send(req, accept)
+}
+
+func (c *Client) send(req *http.Request, accept string) ([]byte, error) {
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Accept", accept)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if u := resp.Header.Get("X-AUSERNAME"); u != "" {
+		c.username = u
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		err := parseError(resp.StatusCode, data)
+		err.(*Error).Path = req.URL.Path
+		return nil, err
+	}
+	return data, nil
+}
+
+func parseError(status int, data []byte) error {
+	e := &Error{Status: status, Raw: string(data)}
+	var p struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(data, &p) == nil {
+		for _, x := range p.Errors {
+			if x.Message != "" {
+				e.Messages = append(e.Messages, x.Message)
+			}
+		}
+	}
+	return e
+}

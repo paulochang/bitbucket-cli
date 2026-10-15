@@ -1,0 +1,223 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/paulochang/bitbucket-cli/internal/client"
+)
+
+func init() {
+	register(cmd{name: "me", order: 10, usage: "me                            show the current user", run: meMain})
+	register(cmd{name: "serverinfo", order: 11, usage: "serverinfo                    show server version and detected base URL", run: serverinfoMain})
+	register(cmd{name: "project", order: 20, usage: "project list [--filter TEXT]      KEY, NAME", run: projectMain})
+	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]", run: repoMain})
+}
+
+func meMain(args []string) error {
+	fs, c := newFlags("me")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	name, err := cl.Username()
+	if err != nil {
+		return err
+	}
+	var u map[string]any
+	if err := cl.Get(client.API+"/users/"+url.PathEscape(name), nil, &u); err != nil {
+		return err
+	}
+	if c.json {
+		return c.printJSON(u)
+	}
+	kv("username", str(u, "name"), "name", str(u, "displayName"), "email", str(u, "emailAddress"), "slug", str(u, "slug"))
+	return nil
+}
+
+func serverinfoMain(args []string) error {
+	fs, c := newFlags("serverinfo")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var p map[string]any
+	if err := cl.Get(client.API+"/application-properties", nil, &p); err != nil {
+		return err
+	}
+	base, _ := cl.Base()
+	if c.json {
+		p["baseUrl"] = base
+		return c.printJSON(p)
+	}
+	var built int64
+	fmt.Sscan(str(p, "buildDate"), &built)
+	kv("version", str(p, "version"), "built", day(built), "url", base)
+	return nil
+}
+
+func projectMain(args []string) error {
+	return dispatch("project", subs{"list": projectList}, args)
+}
+
+func projectList(args []string) error {
+	fs, c := newFlags("project list")
+	pg := pageFlags(fs)
+	filter := fs.String("filter", "", "filter by project name")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	q := url.Values{}
+	if *filter != "" {
+		q.Set("name", *filter)
+	}
+	vals, next, err := cl.GetPaged(client.API+"/projects", q, pg.limit, pg.start)
+	if err != nil {
+		return err
+	}
+	if done, err := c.emitList(vals, next); done || err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, v := range vals {
+		m := decode(v)
+		rows = append(rows, []string{str(m, "key"), str(m, "name")})
+	}
+	printTSV([]string{"KEY", "NAME"}, rows)
+	moreHint(next)
+	return nil
+}
+
+func repoMain(args []string) error {
+	return dispatch("repo", subs{"list": repoList, "view": repoView}, args)
+}
+
+func repoList(args []string) error {
+	fs, c := newFlags("repo list")
+	pg := pageFlags(fs)
+	project := fs.String("project", "", "limit to a project key")
+	filter := fs.String("filter", "", "filter by repo name")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var vals []json.RawMessage
+	var next *int
+	if *project == "" {
+		q := url.Values{}
+		if *filter != "" {
+			q.Set("name", *filter)
+		}
+		vals, next, err = cl.GetPaged(client.API+"/repos", q, pg.limit, pg.start)
+	} else {
+		path := client.API + "/projects/" + url.PathEscape(*project) + "/repos"
+		if *filter == "" {
+			vals, next, err = cl.GetPaged(path, nil, pg.limit, pg.start)
+		} else {
+			// the project endpoint has no name filter: filter client-side
+			var all []json.RawMessage
+			if all, _, err = cl.GetPaged(path, nil, 0, 0); err == nil {
+				vals, next = filterRepos(all, *filter, pg)
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if done, err := c.emitList(vals, next); done || err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, v := range vals {
+		m := decode(v)
+		rows = append(rows, []string{repoString(m), trim(str(m, "description"), 80)})
+	}
+	printTSV([]string{"REPO", "DESCRIPTION"}, rows)
+	moreHint(next)
+	return nil
+}
+
+// filterRepos keeps repos whose name or slug contains f (case-insensitive), then applies paging.
+func filterRepos(all []json.RawMessage, f string, pg *paging) ([]json.RawMessage, *int) {
+	f = strings.ToLower(f)
+	var kept []json.RawMessage
+	for _, v := range all {
+		m := decode(v)
+		if strings.Contains(strings.ToLower(str(m, "name")), f) || strings.Contains(strings.ToLower(str(m, "slug")), f) {
+			kept = append(kept, v)
+		}
+	}
+	if pg.start >= len(kept) {
+		return nil, nil
+	}
+	kept = kept[pg.start:]
+	if pg.limit > 0 && len(kept) > pg.limit {
+		n := pg.start + pg.limit
+		return kept[:pg.limit], &n
+	}
+	return kept, nil
+}
+
+func repoView(args []string) error {
+	fs, c := newFlags("repo view")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	proj, slug, rest, err := repoArg(pos)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usageError("repo view: unexpected argument " + rest[0])
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	base := client.API + "/projects/" + url.PathEscape(proj) + "/repos/" + url.PathEscape(slug)
+	var r map[string]any
+	if err := cl.Get(base, nil, &r); err != nil {
+		return err
+	}
+	// empty repos have no default branch (404/204): not an error for a view
+	var br map[string]any
+	_ = cl.Get(base+"/default-branch", nil, &br)
+	if c.json {
+		r["defaultBranch"] = str(br, "displayId")
+		return c.printJSON(r)
+	}
+	var ssh, http string
+	if links, ok := r["links"].(map[string]any); ok {
+		if cl, ok := links["clone"].([]any); ok {
+			for _, x := range cl {
+				m, _ := x.(map[string]any)
+				switch str(m, "name") {
+				case "ssh":
+					ssh = str(m, "href")
+				case "http", "https":
+					http = str(m, "href")
+				}
+			}
+		}
+	}
+	kv("repo", repoString(r), "name", str(r, "name"), "description", str(r, "description"),
+		"default", str(br, "displayId"), "ssh", ssh, "http", http,
+		"archived", str(r, "archived"), "forkable", str(r, "forkable"))
+	return nil
+}
