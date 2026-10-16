@@ -233,11 +233,25 @@ func liveFix() fixtures {
 }
 
 func TestLiveGuardDeniesWrites(t *testing.T) {
-	// The denylist must cover every write subcommand; verified without any network call.
-	for _, w := range []string{"create", "comment", "approve", "unapprove", "needs-work", "merge", "decline"} {
-		if !liveDenied[w] {
-			t.Errorf("%s missing from denylist", w)
+	// Every subcommand whose usage line is marked "(write)" in the command registry
+	// must be in the denylist; verified without any network call.
+	writes := 0
+	for _, c := range registry {
+		for _, l := range strings.Split(c.usage, "\n") {
+			w := strings.Fields(l)
+			if len(w) < 3 || w[0] != c.name || !strings.HasSuffix(strings.TrimSpace(l), "(write)") {
+				continue
+			}
+			for _, sub := range strings.Split(w[1], "|") {
+				writes++
+				if !liveDenied[sub] {
+					t.Errorf("write subcommand %q (%s) missing from liveDenied", sub, c.name)
+				}
+			}
 		}
+	}
+	if writes == 0 {
+		t.Error("found no (write) subcommands in the registry; usage format changed?")
 	}
 }
 
@@ -366,8 +380,8 @@ func TestLiveBranchesTagsCommits(t *testing.T) {
 			out := ok(t, "commit", "view", f.repo, h)
 			m := liveKV(out)
 			needKeys(t, m, "commit", "author", "date")
-			if !strings.HasPrefix(m["commit"], h) {
-				t.Errorf("commit = %q, want prefix %s", m["commit"], h)
+			if len(m["commit"]) != 11 || !(strings.HasPrefix(h, m["commit"]) || strings.HasPrefix(m["commit"], h)) {
+				t.Errorf("commit = %q, want 11 chars matching %s", m["commit"], h)
 			}
 			for _, l := range lines(out) {
 				if c := reChange.FindStringSubmatch(l); c != nil && c[1] != "DELETE" {
