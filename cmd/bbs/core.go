@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -25,12 +26,8 @@ func meMain(args []string) error {
 	if err != nil {
 		return err
 	}
-	name, err := cl.Username()
+	u, err := currentUser(cl)
 	if err != nil {
-		return err
-	}
-	var u map[string]any
-	if err := cl.Get(client.API+"/users/"+url.PathEscape(name), nil, &u); err != nil {
 		return err
 	}
 	if c.json {
@@ -38,6 +35,27 @@ func meMain(args []string) error {
 	}
 	kv("username", str(u, "name"), "name", str(u, "displayName"), "email", str(u, "emailAddress"), "slug", str(u, "slug"))
 	return nil
+}
+
+// currentUser returns the authenticated user's record. X-AUSERNAME gives the
+// username, but /users/{userSlug} wants the slug, which can differ (e.g. an
+// email-style username), so look the user up through the filter and keep the
+// entry whose name matches exactly (usernames are case-insensitive).
+func currentUser(cl *client.Client) (map[string]any, error) {
+	name, err := cl.Username()
+	if err != nil {
+		return nil, err
+	}
+	vals, _, err := cl.GetPaged(client.API+"/users", url.Values{"filter": {name}}, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vals {
+		if u := decode(v); strings.EqualFold(str(u, "name"), name) && str(u, "slug") != "" {
+			return u, nil
+		}
+	}
+	return nil, fmt.Errorf("bitbucket: user %q not found", name)
 }
 
 func serverinfoMain(args []string) error {
@@ -54,6 +72,9 @@ func serverinfoMain(args []string) error {
 		return err
 	}
 	base, _ := cl.Base()
+	if c.raw {
+		return c.printJSON(p)
+	}
 	if c.json {
 		p["baseUrl"] = base
 		return c.printJSON(p)
@@ -132,7 +153,7 @@ func repoList(args []string) error {
 			// the project endpoint has no name filter: filter client-side
 			var all []json.RawMessage
 			if all, _, err = cl.GetPaged(path, nil, 0, 0); err == nil {
-				vals, next = filterRepos(all, *filter, pg)
+				vals, next, err = filterRepos(all, *filter, pg)
 			}
 		}
 	}
@@ -153,7 +174,10 @@ func repoList(args []string) error {
 }
 
 // filterRepos keeps repos whose name or slug contains f (case-insensitive), then applies paging.
-func filterRepos(all []json.RawMessage, f string, pg *paging) ([]json.RawMessage, *int) {
+func filterRepos(all []json.RawMessage, f string, pg *paging) ([]json.RawMessage, *int, error) {
+	if pg.start < 0 {
+		return nil, nil, usageError("--start must not be negative")
+	}
 	f = strings.ToLower(f)
 	var kept []json.RawMessage
 	for _, v := range all {
@@ -163,14 +187,14 @@ func filterRepos(all []json.RawMessage, f string, pg *paging) ([]json.RawMessage
 		}
 	}
 	if pg.start >= len(kept) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	kept = kept[pg.start:]
 	if pg.limit > 0 && len(kept) > pg.limit {
 		n := pg.start + pg.limit
-		return kept[:pg.limit], &n
+		return kept[:pg.limit], &n, nil
 	}
-	return kept, nil
+	return kept, nil, nil
 }
 
 func repoView(args []string) error {
@@ -190,14 +214,23 @@ func repoView(args []string) error {
 	if err != nil {
 		return err
 	}
-	base := client.API + "/projects/" + url.PathEscape(proj) + "/repos/" + url.PathEscape(slug)
+	base := repo{proj, slug}.base()
 	var r map[string]any
 	if err := cl.Get(base, nil, &r); err != nil {
 		return err
 	}
-	// empty repos have no default branch (404/204): not an error for a view
+	// empty repos have no default branch (404; a 204 is an empty body, not an error): not an error for a view
 	var br map[string]any
-	_ = cl.Get(base+"/default-branch", nil, &br)
+	if err := cl.Get(base+"/default-branch", nil, &br); err != nil {
+		var ae *client.Error
+		if !errors.As(err, &ae) || ae.Status != 404 {
+			return err
+		}
+		br = nil
+	}
+	if c.raw {
+		return c.printJSON(r)
+	}
 	if c.json {
 		r["defaultBranch"] = str(br, "displayId")
 		return c.printJSON(r)

@@ -1,10 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"regexp"
-	"strconv"
+	"sort"
 	"strings"
 )
 
@@ -103,7 +104,11 @@ func searchMain(args []string) error {
 			} `json:"values"`
 		} `json:"code"`
 	}
-	if err := cl.Post("/rest/search/latest/search", body, &resp); err != nil {
+	var rawResp json.RawMessage
+	if err := cl.Post("/rest/search/latest/search", body, &rawResp); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(rawResp, &resp); err != nil {
 		return err
 	}
 	var next *int
@@ -111,22 +116,46 @@ func searchMain(args []string) error {
 		n := resp.Code.NextStart
 		next = &n
 	}
+	if c.raw {
+		// the server's result values untouched (highlight tags and all)
+		var rawVals struct {
+			Code struct {
+				Values []json.RawMessage `json:"values"`
+			} `json:"code"`
+		}
+		if err := json.Unmarshal(rawResp, &rawVals); err != nil {
+			return err
+		}
+		_, err := c.emitList(rawVals.Code.Values, next)
+		return err
+	}
 	if c.json {
+		type lineHit struct {
+			Line int    `json:"line"`
+			Text string `json:"text"`
+		}
 		type hit struct {
-			Repo  string         `json:"repo"`
-			File  string         `json:"file"`
-			Hits  int            `json:"hits"`
-			Lines map[string]any `json:"lines"`
+			Repo  string    `json:"repo"`
+			File  string    `json:"file"`
+			Hits  int       `json:"hits"`
+			Lines []lineHit `json:"lines"`
 		}
 		out := []hit{}
 		for _, v := range resp.Code.Values {
-			h := hit{Repo: v.Repository.Project.Key + "/" + v.Repository.Slug, File: v.File, Hits: v.HitCount, Lines: map[string]any{}}
-			for _, l := range hitLines(v.HitContexts) {
-				h.Lines[strconv.Itoa(l.n)] = l.text
+			h := hit{Repo: v.Repository.Project.Key + "/" + v.Repository.Slug, File: v.File, Hits: v.HitCount, Lines: []lineHit{}}
+			hl := hitLines(v.HitContexts)
+			sort.Slice(hl, func(i, j int) bool { return hl[i].n < hl[j].n })
+			for _, l := range hl {
+				h.Lines = append(h.Lines, lineHit{l.n, l.text})
 			}
 			out = append(out, h)
 		}
-		return c.printJSON(map[string]any{"total": resp.Code.Count, "next": next, "results": out})
+		// Written without prune so "results" stays [] when there are no hits.
+		if err := writeJSON(map[string]any{"total": resp.Code.Count, "results": out}); err != nil {
+			return err
+		}
+		moreHintErr(next)
+		return nil
 	}
 	if len(resp.Code.Values) == 0 {
 		fmt.Println("(none)")
