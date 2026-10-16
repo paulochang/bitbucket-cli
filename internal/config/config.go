@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -73,8 +74,11 @@ func Load() (*Config, error) {
 	if v := os.Getenv("BITBUCKET_CA_FILE"); v != "" {
 		c.CAFile = v
 	}
-	if v := os.Getenv("BITBUCKET_INSECURE"); v == "1" || strings.EqualFold(v, "true") {
-		c.Insecure = true
+	if v := os.Getenv("BITBUCKET_INSECURE"); v != "" {
+		// An explicit value wins over the config file, so "0"/"false" turns insecure off.
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Insecure = b
+		}
 	}
 	c.URL = strings.TrimRight(c.URL, "/")
 	return c, nil
