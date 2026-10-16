@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -78,6 +79,14 @@ func sliceLines(text string, lo, hi int, number bool) string {
 	return b.String()
 }
 
+// countLines is the number of lines in text (0 for an empty file).
+func countLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	return strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
+}
+
 func fileCat(args []string) error {
 	fs, c := newFlags("file cat")
 	at := fs.String("at", "", "branch, tag or commit (default: default branch)")
@@ -101,15 +110,16 @@ func fileCat(args []string) error {
 	if err != nil {
 		return err
 	}
-	text, err := cl.GetText(r.base()+"/raw/"+escPath(cleanPath(rest[0])), atQuery(*at))
+	path := cleanPath(rest[0])
+	text, err := cl.GetText(r.base()+"/raw/"+escPath(path), atQuery(*at))
 	if err != nil {
-		var ae *client.Error
-		if errors.As(err, &ae) && ae.Status == 404 {
-			return fmt.Errorf("%s not found at %s", cleanPath(rest[0]), orDefault(*at, "default branch"))
-		}
-		return err
+		return explainCatError(cl, r, path, *at, err)
 	}
+	structured := c.json || c.raw // /raw/ has no JSON wrapper, so --json and --raw are the same object
 	if isBinary(text) {
+		if structured {
+			return printFileJSON(map[string]any{"path": path, "at": *at, "binary": true, "size": len(text)})
+		}
 		fmt.Printf("(binary, %d bytes)\n", len(text))
 		return nil
 	}
@@ -117,23 +127,69 @@ func fileCat(args []string) error {
 		if lo == 0 {
 			lo = 1
 		}
-		text = sliceLines(text, lo, hi, *num)
+		if n := countLines(text); *lines != "" && lo > n {
+			notice := fmt.Sprintf("(file has %d lines)", n)
+			text = ""
+			if structured {
+				fmt.Fprintln(os.Stderr, notice)
+			} else {
+				fmt.Println(notice)
+				return nil
+			}
+		} else {
+			text = sliceLines(text, lo, hi, *num)
+		}
+	}
+	if structured {
+		return printFileJSON(map[string]any{"path": path, "at": *at, "content": text})
 	}
 	_, err = os.Stdout.WriteString(text)
 	return err
 }
 
+// printFileJSON prints v as compact JSON without pruning: "at" is "" for the
+// default branch and "content" may be empty, and both keys must stay present.
+func printFileJSON(v any) error {
+	return writeJSON(v)
+}
+
+// explainCatError turns a failed /raw/ GET into a useful message. The server
+// answers a bare HTML 404 for a missing file, repo, project and ref alike, so a
+// 404 without a server message is disambiguated by probing the repo and the ref.
+// Errors carrying a server message are returned as they are.
+func explainCatError(cl *client.Client, r repo, path, at string, err error) error {
+	var ae *client.Error
+	if !errors.As(err, &ae) || ae.Status != 404 || len(ae.Messages) > 0 {
+		return err
+	}
+	var discard json.RawMessage
+	if perr := cl.Get(r.base(), nil, &discard); perr != nil {
+		return perr // unknown repo or project
+	}
+	if at != "" {
+		q := url.Values{"until": {at}, "limit": {"1"}}
+		if perr := cl.Get(r.base()+"/commits", q, &discard); perr != nil {
+			var pe *client.Error
+			if errors.As(perr, &pe) && (pe.Status == 404 || pe.Status == 400) && len(pe.Messages) == 0 {
+				return fmt.Errorf("ref %s not found in %s/%s", at, r.proj, r.slug)
+			}
+			return perr
+		}
+	}
+	return fmt.Errorf("%s not found at %s", path, orDefault(at, "default branch"))
+}
+
 // sizeFlag/limit helpers: limit -1 means "mode default".
-func fileFlags(name string) (*flag.FlagSet, *common, *string, *int, *int) {
+func fileFlags(name, limitHelp string) (*flag.FlagSet, *common, *string, *int, *int) {
 	fs, c := newFlags(name)
 	at := fs.String("at", "", "branch, tag or commit (default: default branch)")
-	limit := fs.Int("limit", -1, "max results (0 = all)")
+	limit := fs.Int("limit", -1, limitHelp)
 	start := fs.Int("start", 0, "offset to start from")
 	return fs, c, at, limit, start
 }
 
 func fileLs(args []string) error {
-	fs, c, at, limit, start := fileFlags("file ls")
+	fs, c, at, limit, start := fileFlags("file ls", "max entries (default: all; with -r default 1000; 0 = all)")
 	rec := fs.Bool("r", false, "recursive: all files under PATH (default limit 1000)")
 	long := fs.Bool("l", false, "show sizes (bytes) for files")
 	pos, err := parse(fs, args)
@@ -188,23 +244,19 @@ func fileLs(args []string) error {
 		isDir bool
 	}
 	var entries []entry
+	var rawVals []json.RawMessage // the server's entries, for --raw
 	var next *int
 	cur := *start
 	for {
 		q := atQuery(*at)
 		q.Set("start", strconv.Itoa(cur))
 		q.Set("limit", "1000")
+		var raw json.RawMessage
 		var resp struct {
 			Children struct {
-				Values []struct {
-					Path struct {
-						Name string `json:"name"`
-					} `json:"path"`
-					Type string `json:"type"`
-					Size int64  `json:"size"`
-				} `json:"values"`
-				IsLastPage    bool `json:"isLastPage"`
-				NextPageStart int  `json:"nextPageStart"`
+				Values        []json.RawMessage `json:"values"`
+				IsLastPage    bool              `json:"isLastPage"`
+				NextPageStart int               `json:"nextPageStart"`
 			} `json:"children"`
 			Lines []any `json:"lines"`
 		}
@@ -212,19 +264,43 @@ func fileLs(args []string) error {
 		if dir != "" {
 			ep += "/" + escPath(dir)
 		}
-		if err := cl.Get(ep, q, &resp); err != nil {
+		if err := cl.Get(ep, q, &raw); err != nil {
 			return err
 		}
-		if resp.Lines != nil {
-			fmt.Println(dir) // PATH is a file, not a directory
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return err
+		}
+		if resp.Lines != nil { // PATH is a file, not a directory
+			switch {
+			case c.raw:
+				var generic any
+				if err := json.Unmarshal(raw, &generic); err != nil {
+					return err
+				}
+				return c.printGeneric(generic)
+			case c.json:
+				return c.printJSON([]map[string]any{{"name": dir, "type": "FILE"}})
+			}
+			fmt.Println(dir)
 			return nil
 		}
 		stop := false
-		for _, v := range resp.Children.Values {
+		pageStart := cur
+		for _, rv := range resp.Children.Values {
 			if lim > 0 && len(entries) >= lim {
 				n := cur
 				next, stop = &n, true
 				break
+			}
+			var v struct {
+				Path struct {
+					Name string `json:"name"`
+				} `json:"path"`
+				Type string `json:"type"`
+				Size int64  `json:"size"`
+			}
+			if err := json.Unmarshal(rv, &v); err != nil {
+				return err
 			}
 			cur++
 			e := entry{name: v.Path.Name, isDir: v.Type == "DIRECTORY"}
@@ -232,11 +308,19 @@ func fileLs(args []string) error {
 				e.size = strconv.FormatInt(v.Size, 10)
 			}
 			entries = append(entries, e)
+			rawVals = append(rawVals, rv)
 		}
 		if stop || resp.Children.IsLastPage || len(resp.Children.Values) == 0 {
 			break
 		}
+		if resp.Children.NextPageStart <= pageStart {
+			return fmt.Errorf("bitbucket: server did not advance paging (start %d)", pageStart)
+		}
 		cur = resp.Children.NextPageStart
+	}
+	if c.raw {
+		_, err := c.emitList(rawVals, next)
+		return err
 	}
 	if c.json {
 		out := []map[string]any{}
@@ -247,7 +331,11 @@ func fileLs(args []string) error {
 			}
 			out = append(out, map[string]any{"name": e.name, "type": t, "size": e.size})
 		}
-		return c.printJSON(out)
+		if err := c.printJSON(out); err != nil {
+			return err
+		}
+		moreHintErr(next)
+		return nil
 	}
 	if len(entries) == 0 {
 		fmt.Println("(none)")
@@ -267,11 +355,15 @@ func fileLs(args []string) error {
 }
 
 func printPaths(c *common, paths []string, next *int) error {
-	if c.json {
+	if c.json || c.raw { // listFiles returns the server's path strings as they are
 		if paths == nil {
 			paths = []string{}
 		}
-		return c.printJSON(paths)
+		if err := c.printJSON(paths); err != nil {
+			return err
+		}
+		moreHintErr(next)
+		return nil
 	}
 	if len(paths) == 0 {
 		fmt.Println("(none)")
@@ -321,8 +413,11 @@ func listFiles(cl *client.Client, r repo, dir, at string, keep func(string) bool
 			}
 			out = append(out, p)
 		}
-		if page.IsLastPage || len(page.Values) == 0 || page.NextPageStart <= srv {
+		if page.IsLastPage || len(page.Values) == 0 {
 			return out, nil, nil
+		}
+		if page.NextPageStart <= srv {
+			return nil, nil, fmt.Errorf("bitbucket: server did not advance paging (start %d)", srv)
 		}
 		srv = page.NextPageStart
 	}
@@ -359,7 +454,14 @@ func globMatcher(pat string) (func(string) bool, error) {
 			if j < 0 {
 				return nil, usageError("file find: unterminated [ in pattern")
 			}
-			b.WriteString(pat[i : i+j+1])
+			class := pat[i+1 : i+j]
+			switch {
+			case strings.HasPrefix(class, "!"): // glob negation is ^ in a regexp class
+				class = "^" + class[1:]
+			case strings.HasPrefix(class, "^"): // a literal ^ in a glob
+				class = `\^` + class[1:]
+			}
+			b.WriteString("[" + class + "]")
 			i += j
 		default:
 			b.WriteString(regexp.QuoteMeta(string(ch)))
@@ -377,7 +479,7 @@ func globMatcher(pat string) (func(string) bool, error) {
 }
 
 func fileFind(args []string) error {
-	fs, c, at, limit, start := fileFlags("file find")
+	fs, c, at, limit, start := fileFlags("file find", "max results (default 200, 0 = all)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
