@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/paulochang/bitbucket-cli/internal/config"
 )
@@ -69,7 +70,11 @@ func (e *Error) Error() string {
 	if len(parts) == 0 {
 		msg := strings.Join(strings.Fields(htmlTag.ReplaceAllString(e.Raw, " ")), " ")
 		if len(msg) > 200 {
-			msg = msg[:200] + "..."
+			cut := 200
+			for cut > 0 && !utf8.RuneStart(msg[cut]) {
+				cut-- // don't split a multi-byte character
+			}
+			msg = msg[:cut] + "..."
 		}
 		if msg == "" && e.Status == 401 {
 			msg = "unauthorized (check token)"
@@ -189,7 +194,8 @@ func (c *Client) GetPaged(path string, query url.Values, limit, start int) (valu
 			return values, nil, nil
 		}
 		if page.NextPageStart <= start {
-			return values, nil, nil // server did not advance; avoid looping
+			// Not the last page but no way forward: fail rather than truncate silently.
+			return nil, nil, fmt.Errorf("bitbucket: server did not advance paging (start %d)", start)
 		}
 		start = page.NextPageStart
 		if limit > 0 && len(values) >= limit {
