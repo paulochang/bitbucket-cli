@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -43,13 +44,19 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
-			if err == flag.ErrHelp {
+			if errors.Is(err, flag.ErrHelp) {
 				flagUsage(fs)
+				return nil, err
 			}
-			return nil, err
+			// Every other flag error (unknown flag, bad value, bad syntax) is a usage error.
+			return nil, usageError(err.Error())
 		}
 		if fs.NArg() == 0 {
 			return pos, nil
+		}
+		// flag consumed a "--" terminator: everything left is positional.
+		if n := len(args) - fs.NArg(); n > 0 && args[n-1] == "--" {
+			return append(pos, fs.Args()...), nil
 		}
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
@@ -142,7 +149,7 @@ func (c *common) emitList(vals []json.RawMessage, next *int) (bool, error) {
 		}
 		arr = append(arr, x)
 	}
-	if err := c.printJSON(arr); err != nil {
+	if err := c.printGeneric(arr); err != nil {
 		return true, err
 	}
 	moreHintErr(next)
@@ -152,6 +159,7 @@ func (c *common) emitList(vals []json.RawMessage, next *int) (bool, error) {
 // printJSON writes compact JSON, pruned unless --raw was given.
 func (c *common) printJSON(v any) error {
 	if !c.raw {
+		// Normalise through JSON so prune sees only generic maps/slices.
 		b, err := json.Marshal(v)
 		if err != nil {
 			return err
@@ -160,16 +168,34 @@ func (c *common) printJSON(v any) error {
 		if err := json.Unmarshal(b, &generic); err != nil {
 			return err
 		}
-		if v = prune(generic); v == nil {
-			v = map[string]any{}
+		v = generic
+	}
+	return c.printGeneric(v)
+}
+
+// printGeneric is printJSON for values already decoded into generic JSON types
+// (map[string]any, []any, ...): it prunes in place unless --raw, then prints.
+func (c *common) printGeneric(v any) error {
+	if !c.raw {
+		_, isList := v.([]any)
+		if v = prune(v); v == nil {
+			// an emptied list stays a list; anything else becomes an empty object
+			if isList {
+				v = []any{}
+			} else {
+				v = map[string]any{}
+			}
 		}
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(b))
-	return nil
+	return writeJSON(v)
+}
+
+// writeJSON prints v as one line of compact JSON. HTML escaping is off: '<', '>'
+// and '&' would otherwise become \u003c and the like, costing tokens for nothing.
+func writeJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }
 
 // printTSV prints a header line then tab-separated rows (no padding); "(none)" if no rows.

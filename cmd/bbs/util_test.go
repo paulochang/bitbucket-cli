@@ -114,3 +114,21 @@ func idx(s, sub string) int {
 	}
 	return -1
 }
+
+// captureBoth runs f and returns what it wrote to stdout and stderr.
+func captureBoth(f func()) (string, string) {
+	old := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	out := capture(f)
+	w.Close()
+	os.Stderr = old
+	b, _ := io.ReadAll(r)
+	return out, string(b)
+}
+
+func runBoth(args ...string) (string, string, error) {
+	var err error
+	out, errOut := captureBoth(func() { err = run(args) })
+	return out, errOut, err
+}

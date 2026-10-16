@@ -36,6 +36,9 @@ type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
+// errNoCommand is returned for a bare `bbs`; main prints the full help for it.
+var errNoCommand = usageError("missing command")
+
 // unknownError is a one-line usage error (no full usage dump, to save tokens).
 type unknownError string
 
@@ -73,13 +76,11 @@ func main() {
 	err := run(os.Args[1:])
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
-	case errors.As(err, new(unknownError)):
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(2)
-	case errors.As(err, new(usageError)):
+	case err == errNoCommand:
+		// Bare `bbs`: the one usage error that shows the full help.
 		fmt.Fprintf(os.Stderr, "error: %v\n\n%s", err, buildUsage())
 		os.Exit(2)
-	case strings.HasPrefix(err.Error(), "flag provided but not defined"), strings.HasPrefix(err.Error(), "invalid value"), strings.HasPrefix(err.Error(), "flag needs an argument"):
+	case errors.As(err, new(unknownError)), errors.As(err, new(usageError)):
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	default:
@@ -90,7 +91,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return usageError("missing command")
+		return errNoCommand
 	}
 	name, rest := args[0], args[1:]
 	if name == "help" || name == "-h" || name == "--help" {
