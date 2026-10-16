@@ -3,13 +3,13 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/paulochang/bitbucket-cli/internal/client"
 )
@@ -18,7 +18,7 @@ func init() {
 	register(cmd{name: "commit", order: 60, usage: "commit list [PROJ/repo] [--branch REF] [--since REF] [--path P] [--no-merges]   HASH, DATE, AUTHOR, MESSAGE\n" +
 		"commit view [PROJ/repo] HASH          header lines, then changed files as 'TYPE PATH'\n" +
 		"commit diff [PROJ/repo] HASH [--path P] [--context N]   unified diff vs first parent", run: commitMain})
-	register(cmd{name: "compare", order: 61, usage: "compare [PROJ/repo] --from BASE --to TIP [--stat|--diff] [--path P]   commits+files (default), per-file +/- counts (--stat, like pr diff --stat), or unified diff of what TIP adds over BASE", run: compareMain})
+	register(cmd{name: "compare", order: 61, usage: "compare [PROJ/repo] --from BASE --to TIP [--commits|--files|--stat|--diff [--path P] [--context N]]   commits+files (default, each capped at --limit; page one with --commits/--files --start N), per-file +/- counts (--stat, like pr diff --stat), or unified diff of what TIP adds over BASE", run: compareMain})
 }
 
 func commitMain(args []string) error {
@@ -135,14 +135,18 @@ func commitView(args []string) error {
 	if err != nil {
 		return err
 	}
-	if c.json {
+	if c.json || c.raw {
 		out := map[string]any{"commit": cm}
 		changes := []any{}
 		for _, v := range vals {
 			changes = append(changes, decode(v))
 		}
 		out["changes"] = changes
-		return c.printJSON(out)
+		if err := c.printJSON(out); err != nil {
+			return err
+		}
+		moreHintErr(next)
+		return nil
 	}
 	var ms int64
 	fmt.Sscan(str(cm, "authorTimestamp"), &ms)
@@ -151,25 +155,19 @@ func commitView(args []string) error {
 	for _, p := range parentIDs(cm) {
 		ps = append(ps, short(p))
 	}
-	kv("commit", id, "author", author, "date", dateTime(ms), "parents", strings.Join(ps, " "))
+	kv("commit", short(id), "author", author, "date", day(ms), "parents", strings.Join(ps, " "))
 	// message keeps its newlines: str() would flatten them
 	if msg, _ := cm["message"].(string); msg != "" {
 		fmt.Printf("message:\n%s\n", strings.TrimRight(msg, "\n"))
 	}
 	fmt.Println()
-	printChanges(vals, next)
+	printChanges(vals)
+	moreHint(next)
 	return nil
 }
 
-func dateTime(ms int64) string {
-	if ms == 0 {
-		return ""
-	}
-	return time.UnixMilli(ms).Format("2006-01-02 15:04")
-}
-
-// printChanges prints "TYPE PATH" lines ("(none)" if empty).
-func printChanges(vals []json.RawMessage, next *int) {
+// printChanges prints "TYPE PATH" lines ("(none)" if empty); the caller prints any more-hint.
+func printChanges(vals []json.RawMessage) {
 	if len(vals) == 0 {
 		fmt.Println("(none)")
 		return
@@ -182,7 +180,6 @@ func printChanges(vals []json.RawMessage, next *int) {
 		}
 		fmt.Println(line)
 	}
-	moreHint(next)
 }
 
 func commitDiff(args []string) error {
@@ -211,7 +208,7 @@ func commitDiff(args []string) error {
 	if p := cleanPath(*path); p != "" {
 		ep += "/" + escPath(p)
 	}
-	if !c.json {
+	if !c.json && !c.raw {
 		// plain-text variant: smaller than JSON and needs no rendering
 		text, err := cl.GetPlain(ep, q)
 		var ae *client.Error
@@ -238,13 +235,24 @@ func commitDiff(args []string) error {
 }
 
 // printDiff fetches a JSON diff (no text variant exists on this server) and prints it as a unified diff.
+// --raw prints the server's body unchanged; --json prints the narrow diffResp
+// (paths, hunks, line text), which is far leaner than the pruned full response.
 func printDiff(c *common, cl *client.Client, ep string, q url.Values) error {
+	var body json.RawMessage
+	if err := cl.Get(ep, q, &body); err != nil {
+		return err
+	}
+	if c.raw {
+		fmt.Println(string(body))
+		return nil
+	}
 	var d diffResp
-	if err := cl.Get(ep, q, &d); err != nil {
+	if err := json.Unmarshal(body, &d); err != nil {
 		return err
 	}
 	if c.json {
-		return c.printJSON(d)
+		// already lean; prune would drop blank lines ("") and an empty diffs list
+		return writeJSON(leanDiff(d))
 	}
 	n := renderDiff(os.Stdout, d)
 	if n == 0 {
@@ -263,14 +271,38 @@ func compareMain(args []string) error {
 	to := fs.String("to", "", "tip ref/hash (required)")
 	stat := fs.Bool("stat", false, "changed files only")
 	diff := fs.Bool("diff", false, "unified diff")
+	commitsOnly := fs.Bool("commits", false, "commits list only, paged with --limit/--start")
+	filesOnly := fs.Bool("files", false, "changed-files list only, paged with --limit/--start")
 	path := fs.String("path", "", "with --diff: restrict to one file")
 	ctx := fs.Int("context", 3, "with --diff: context lines")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
+	ctxSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "context" {
+			ctxSet = true
+		}
+	})
+	if !*diff && (*path != "" || ctxSet) {
+		return usageError("compare: --path and --context need --diff")
+	}
 	if *from == "" || *to == "" {
 		return usageError("compare: --from and --to are required")
+	}
+	modes := 0
+	for _, m := range []bool{*stat, *diff, *commitsOnly, *filesOnly} {
+		if m {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return usageError("compare: --commits, --files, --stat and --diff are mutually exclusive")
+	}
+	// default mode shows two lists, which one --start cannot page
+	if modes == 0 && pg.start != 0 {
+		return usageError("compare: --start needs --commits or --files")
 	}
 	r, _, err := repoOf(pos, 0)
 	if err != nil {
@@ -291,32 +323,59 @@ func compareMain(args []string) error {
 		}
 		return printDiff(c, cl, ep, q)
 	}
-	if *stat && !c.json {
+	if *stat {
 		// +/- counts per file, same format as `pr diff --stat` (0 context keeps it small)
 		q.Set("contextLines", "0")
 		var d diffResp
 		if err := cl.Get(cmp+"/diff", q, &d); err != nil {
 			return err
 		}
-		fmt.Print(formatStat(diffStats(d)))
+		stats := diffStats(d)
+		if c.json || c.raw { // no server JSON form: --raw equals --json, like pr diff --stat
+			rows := []map[string]any{}
+			for _, f := range stats {
+				rows = append(rows, map[string]any{"path": f.path, "added": f.add, "deleted": f.d})
+			}
+			if d.Truncated {
+				fmt.Fprintln(os.Stderr, "(diff truncated by server: counts incomplete)")
+			}
+			return writeJSON(rows)
+		}
+		fmt.Print(formatStat(stats))
 		if d.Truncated {
 			fmt.Println("(diff truncated by server: counts incomplete)")
 		}
 		return nil
 	}
-	var commits []json.RawMessage
-	var cnext *int
-	if !*stat {
+	var commits, changes []json.RawMessage
+	var cnext, next *int
+	if !*filesOnly {
 		if commits, cnext, err = cl.GetPaged(cmp+"/commits", q, pg.limit, pg.start); err != nil {
 			return err
 		}
 	}
-	changes, next, err := cl.GetPaged(cmp+"/changes", q, pg.limit, pg.start)
-	if err != nil {
-		return err
+	if !*commitsOnly {
+		if changes, next, err = cl.GetPaged(cmp+"/changes", q, pg.limit, pg.start); err != nil {
+			return err
+		}
 	}
-	if c.json {
-		out := map[string]any{}
+	switch {
+	case *commitsOnly:
+		if done, err := c.emitList(commits, cnext); done || err != nil {
+			return err
+		}
+		printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, commitRows(commits))
+		moreHint(cnext)
+		return nil
+	case *filesOnly:
+		if done, err := c.emitList(changes, next); done || err != nil {
+			return err
+		}
+		printChanges(changes)
+		moreHint(next)
+		return nil
+	}
+	if c.json || c.raw {
 		cs, fs := []any{}, []any{}
 		for _, v := range commits {
 			cs = append(cs, decode(v))
@@ -324,16 +383,44 @@ func compareMain(args []string) error {
 		for _, v := range changes {
 			fs = append(fs, decode(v))
 		}
-		out["commits"], out["changes"] = cs, fs
-		return c.printJSON(out)
+		out := map[string]any{"commits": cs, "changes": fs}
+		if !c.raw { // prune each list on its own so an empty one stays []
+			for k, l := range out {
+				if p, ok := prune(l).([]any); ok {
+					out[k] = p
+				} else {
+					out[k] = []any{}
+				}
+			}
+		}
+		if err := writeJSON(out); err != nil {
+			return err
+		}
+		modeHintErr("--commits", cnext)
+		modeHintErr("--files", next)
+		return nil
 	}
-	if !*stat {
-		printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, commitRows(commits))
-		moreHint(cnext)
-		fmt.Println()
-	}
-	printChanges(changes, next)
+	printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, commitRows(commits))
+	modeHint("--commits", cnext)
+	fmt.Println()
+	printChanges(changes)
+	modeHint("--files", next)
 	return nil
+}
+
+// modeHint prints "(more: --commits --start N)": the default compare output has
+// two lists, so the hint names the single-list mode that pages the truncated one.
+func modeHint(mode string, next *int) {
+	if next != nil {
+		fmt.Printf("(more: %s --start %d)\n", mode, *next)
+	}
+}
+
+// modeHintErr is modeHint for --json/--raw output (stderr).
+func modeHintErr(mode string, next *int) {
+	if next != nil {
+		fmt.Fprintf(os.Stderr, "(more: %s --start %d)\n", mode, *next)
+	}
 }
 
 // --- unified diff rendering ---
@@ -362,6 +449,59 @@ type diffResp struct {
 		} `json:"hunks"`
 	} `json:"diffs"`
 	Truncated bool `json:"truncated"`
+}
+
+// leanDiff is the --json shape: lines as plain strings, false flags omitted.
+type leanDiffFile struct {
+	Source      string         `json:"source,omitempty"`
+	Destination string         `json:"destination,omitempty"`
+	Binary      bool           `json:"binary,omitempty"`
+	Hunks       []leanDiffHunk `json:"hunks,omitempty"`
+}
+
+type leanDiffHunk struct {
+	Context         string        `json:"context,omitempty"`
+	SourceLine      int           `json:"sourceLine"`
+	SourceSpan      int           `json:"sourceSpan"`
+	DestinationLine int           `json:"destinationLine"`
+	DestinationSpan int           `json:"destinationSpan"`
+	Segments        []leanSegment `json:"segments,omitempty"`
+}
+
+type leanSegment struct {
+	Type  string   `json:"type"`
+	Lines []string `json:"lines"`
+}
+
+type leanDiffOut struct {
+	Diffs     []leanDiffFile `json:"diffs"`
+	Truncated bool           `json:"truncated,omitempty"`
+}
+
+func leanDiff(d diffResp) leanDiffOut {
+	out := leanDiffOut{Diffs: []leanDiffFile{}, Truncated: d.Truncated}
+	for _, f := range d.Diffs {
+		lf := leanDiffFile{Binary: f.Binary}
+		if f.Source != nil {
+			lf.Source = f.Source.ToString
+		}
+		if f.Destination != nil {
+			lf.Destination = f.Destination.ToString
+		}
+		for _, h := range f.Hunks {
+			lh := leanDiffHunk{h.Context, h.SourceLine, h.SourceSpan, h.DestinationLine, h.DestinationSpan, nil}
+			for _, sg := range h.Segments {
+				ls := leanSegment{Type: sg.Type, Lines: []string{}}
+				for _, l := range sg.Lines {
+					ls.Lines = append(ls.Lines, l.Line)
+				}
+				lh.Segments = append(lh.Segments, ls)
+			}
+			lf.Hunks = append(lf.Hunks, lh)
+		}
+		out.Diffs = append(out.Diffs, lf)
+	}
+	return out
 }
 
 // diffName maps a server path to a/ or b/ form, normalizing src:// and dst:// prefixes.

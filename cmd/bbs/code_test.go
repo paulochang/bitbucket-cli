@@ -268,7 +268,7 @@ func TestCommitViewUsesFirstParent(t *testing.T) {
 		rb + "/commits/" + id + "/diff/j.go": "text:\x00" + `{"diffs":[{"source":{"toString":"a.go"},"destination":{"toString":"a.go"},"hunks":[{"sourceLine":1,"sourceSpan":1,"destinationLine":1,"destinationSpan":1,"segments":[{"type":"REMOVED","lines":[{"line":"x"}]},{"type":"ADDED","lines":[{"line":"y"}]}]}]}]}`,
 	})
 	out := runOut(t, "commit", "view", "P/r", id)
-	for _, w := range []string{"commit: " + id, "author: bob", "parents: bbbbbbbbbbb ccccccccccc", "message:\nsubj\n\nbody", "MODIFY a.go", "MOVE n.go (from o.go)"} {
+	for _, w := range []string{"commit: " + id[:11] + "\n", "date: 2023-11-14", "author: bob", "parents: bbbbbbbbbbb ccccccccccc", "message:\nsubj\n\nbody", "MODIFY a.go", "MOVE n.go (from o.go)"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("missing %q in\n%s", w, out)
 		}
