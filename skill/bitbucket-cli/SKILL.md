@@ -16,7 +16,7 @@ The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Be
 set -a && . /path/to/bitbucket-cli/.env && set +a && bbs pr view 9
 ```
 
-Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds the PAT and other secrets. Never dump the environment (`env`, `printenv`) after sourcing it. The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~/.config/bitbucket-cli/cache.json`.
+Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds the PAT and other secrets. Never dump the environment (`env`, `printenv`) after sourcing it. The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~/.config/bitbucket-cli/cache.json` only after a probe succeeds, so a run with the VPN down caches nothing. Redirects to another host are ignored. `BITBUCKET_INSECURE` takes any Go bool (`1`/`true`/`0`/`false`...); an explicit false overrides `insecure: true` in the config file.
 
 ## Repo argument
 
@@ -34,24 +34,24 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column) |
 | `bbs pr list --role author\|reviewer\|participant [--state S]` | Dashboard across all repos (adds REPO column, no repo arg) |
 | `bbs pr view [R] ID` | `key: value` lines incl. reviewers and merge status (`merge: blocked conflicted`, from canMerge/conflicted/vetoes), then description |
-| `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list / commits |
-| `bbs pr diff [R] ID [--stat] [--path P] [--context N]` | `--stat` = per-file `+a -d` plus totals (cheap); else unified diff with `a/ b/` paths. `--path` takes the full repo-relative path (copy it from `--stat`/`pr changes`) and downloads only that file |
-| `bbs pr comments [R] ID [--all]` | Threads, replies indented: `#id author date [path:line] [(old)] [(outdated)] [[resolved]] [TASK OPEN\|RESOLVED]: text`. `(old)` = anchored on the removed side, `(outdated)` = the line has since changed. Bodies are printed in full (can be large: 18KB for a 16-thread PR); pipe through `head` for a first look. `--all` adds approvals and other activity |
+| `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list (renames `MOVE new (from old)`) / commits (same columns as `commit list`, first message line only). Unlike other lists, both default to all rows (`--limit 0`) |
+| `bbs pr diff [R] ID [--stat] [--path P] [--context N]` | `--stat` = per-file `+a -d` plus totals (cheap: fetched with 0 context lines); else unified diff with `a/ b/` paths and 3 context lines (`--context 10` was the server's default: 296KB vs 343KB on a 38-file PR). `--path` takes the full repo-relative path (copy it from `--stat`/`pr changes`) and downloads only that file. `--json` is the lean diff JSON and `--raw` the server's JSON diff (as `commit diff`); `--stat --json` gives `[{path,added,deleted}]` |
+| `bbs pr comments [R] ID [--all] [--limit N]` | Always fetches every activity, so threads are complete; no `--start`. `--limit N` keeps the oldest N root threads and ends with `(more: N threads, --limit 0)` (stderr under `--json`). Threads, replies indented: `#id author date [path:line] [(old)] [(outdated)] [[resolved]] [TASK OPEN\|RESOLVED]: text`. `(old)` = anchored on the removed side, `(outdated)` = the line has since changed. Bodies are printed in full (can be large: 18KB for a 16-thread PR); pipe through `head` for a first look. `--all` adds approvals and other activity |
 | `bbs branch list` / `tag list [R] [--filter T]` | NAME, COMMIT; default branch marked `*`, newest first |
 | `bbs commit list [R] [--branch REF] [--since REF] [--path P] [--no-merges]` | HASH, DATE, AUTHOR, MESSAGE |
-| `bbs commit view [R] HASH` / `commit diff [R] HASH [--path P] [--context N]` | Header and changed files / diff, both against the first parent |
-| `bbs compare [R] --from BASE --to TIP [--stat\|--diff] [--path P]` | Commits+files (default), per-file `+a -d` counts (`--stat`, same format as `pr diff --stat`), or diff of what TIP adds over BASE. Natural git semantics; the CLI swaps internally because Bitbucket's API is inverted |
-| `bbs file cat [R] PATH [--at REF] [--lines A:B] [-n]` | Raw text; `-n` numbers lines; binary prints `(binary, N bytes)` |
-| `bbs file ls [R] [PATH] [--at REF] [-r] [-l]` | One level (dirs end `/`); `-r` all files (cap 1000); `-l` sizes |
-| `bbs file find [R] PATTERN [--at REF]` | Cap 200. `*` does not cross `/`, `**` does; a pattern without `/` matches basenames; plain text = case-insensitive substring |
-| `bbs search QUERY... [--project P] [--repo PROJ/repo] [--ext E]` | Code search; `--repo` needs the full `PROJ/repo`. Prints `PROJ/repo:path` then `  LINE: text` (max 5 per file, then `... +N more`), footer `(N files)` = total matching files. `--limit`/`--start` count files, not hits. `project:`/`repo:`/`ext:` modifiers come from the flags |
+| `bbs commit view [R] HASH` / `commit diff [R] HASH [--path P] [--context N]` | Header (`commit:` 11-char hash, `date:` YYYY-MM-DD, `parents:`, `message:`) and changed files / diff, both against the first parent |
+| `bbs compare [R] --from BASE --to TIP [--commits\|--files\|--stat\|--diff [--path P] [--context N]]` | Default: commits list then `TYPE PATH` files list, each capped at `--limit` from the start; a cut list is followed by `(more: --commits --start N)` or `(more: --files --start N)`, and `--start` without a mode is a usage error. `--commits` / `--files` show one list paged normally. `--stat` = per-file `+a -d` counts (same format as `pr diff --stat`, `--json` = `[{path,added,deleted}]`), `--diff` = what TIP adds over BASE. The mode flags are mutually exclusive, and `--path`/`--context` without `--diff` are a usage error. Natural git semantics; the CLI swaps internally because Bitbucket's API is inverted |
+| `bbs file cat [R] PATH [--at REF] [--lines A:B] [-n]` | Raw text; `-n` numbers lines; binary prints `(binary, N bytes)`; `--lines` starting past the end prints `(file has N lines)` (stderr under `--json`). `--json` = `{"path","at","content"}` (`at` empty for the default branch; binary: `binary`, `size` instead of `content`). A 404 says which part is wrong: `not found: PROJ/repo`, `ref X not found in PROJ/repo` or `PATH not found at REF` |
+| `bbs file ls [R] [PATH] [--at REF] [-r] [-l]` | One level (dirs end `/`); `-r` all files (cap 1000); `-l` sizes. A file PATH prints the path (`--json`: `[{"name":PATH,"type":"FILE"}]`) |
+| `bbs file find [R] PATTERN [--at REF]` | Cap 200. `*` does not cross `/`, `**` does; a pattern without `/` matches basenames; `[!x]` negates a class; plain text = case-insensitive substring |
+| `bbs search QUERY... [--project P] [--repo PROJ/repo] [--ext E]` | Code search; `--repo` needs the full `PROJ/repo`. Prints `PROJ/repo:path` then `  LINE: text` (max 5 per file, then `... +N more`), footer `(N files)` = total matching files. `--json` = `{"results":[{repo,file,hits,lines:[{line,text}]}],"total":N}`, lines in numeric order. `--limit`/`--start` count files, not hits. `project:`/`repo:`/`ext:` modifiers come from the flags |
 | `bbs build status [R] COMMIT_OR_REF` | STATE, KEY, NAME, DATE, URL; `(none)` when no builds |
 
 ## Output conventions
 
-Default output is token-lean TSV with one header line, `key: value` lines, and dates as `YYYY-MM-DD`. The PR REVIEW column reads `1/3ok,1nw` = approved/total reviewers plus needs-work count. Lists take `--limit N` (default 25, `0` = all) and `--start N`; when truncated the last line is `(more: --start N)`. The server's `nextPageStart` can skip numbers, so pass it through as-is. With `--json`/`--raw` the more-hint goes to stderr.
+Default output is token-lean TSV with one header line, `key: value` lines, and dates as `YYYY-MM-DD`. The PR REVIEW column reads `1/3ok,1nw` = approved/total reviewers plus needs-work count. Lists take `--limit N` (default 25, `0` = all; `pr changes`/`pr commits` default to all, `file find` to 200, `file ls -r` to 1000) and `--start N`; when truncated the last line is `(more: --start N)`. The server's `nextPageStart` can skip numbers, so pass it through as-is. With `--json`/`--raw` the more-hint goes to stderr, for every list including `file find`, `file ls`, `commit view`, `compare` and `search`. An empty list is `[]` under `--json`, as under `--raw`. A positional that starts with `-` goes after `--` (`bbs search -- -foo -bar`).
 
-Prefer the default text. Measured (text / `--json` / `--raw`): `pr list --limit 10` 1.2KB / 24KB / 44KB; `pr view` 0.4KB / 1.6KB / 3.5KB; `pr comments` on a 16-thread PR 18KB / 131KB / 146KB. `--json` is pruned (no self links or avatars), `--raw` is the full response; use them only for exact fields. All commands also accept `--insecure` and `--ca-file`.
+Prefer the default text. Measured (text / `--json` / `--raw`): `pr list --limit 10` 1.2KB / 24KB / 44KB; `pr view` 0.4KB / 1.6KB / 3.5KB; `pr comments` on a 16-thread PR 18KB / 131KB / 146KB. `--json` is pruned (no self links or avatars), `--raw` is the server's own data (for lists, the server's values re-encoded as one array; for diffs, the body unchanged; `file cat`, `pr diff --stat` and `compare --stat` have no server JSON, so `--raw` equals `--json` there); use them only for exact fields. Diff `--json` is a lean `{"diffs":[{source,destination,hunks:[{...,segments:[{type,lines:["text"]}]}]}]}`: paths and lines are plain strings, and `binary`/`truncated` appear only when true (315KB vs 1.8MB raw on a 38-file PR). All commands also accept `--insecure` and `--ca-file`.
 
 ## Agent workflows
 
@@ -70,15 +70,15 @@ These change the shared server: `pr create`, `pr comment`, `pr approve`, `pr una
 
 ## Bitbucket Server specifics
 
-- Users are usernames/slugs (`alice.example`); `bitbucket.system-user` posts automatic comments (e.g. stale-PR notices), which can look contradictory on an open PR.
-- Errors print as `error: bitbucket: HTTP <code>: msg`; exit 1 for API errors, 2 for usage errors. Missing objects read `PR 99999 not found in PROJ/repo` or `not found: PROJ/repo`.
+- Users are usernames/slugs (`alice.example`); `me` and the review commands look up your slug with `/users?filter=<username>`, so they also work when the slug differs from the username; `bitbucket.system-user` posts automatic comments (e.g. stale-PR notices), which can look contradictory on an open PR.
+- Errors print as `error: bitbucket: HTTP <code>: msg`; exit 1 for API errors, 2 for usage errors. Usage errors, bad flag values included, are one `error: ...` line; `bbs pr` without a subcommand lists the subcommands in that line. Missing objects read `PR 99999 not found in PROJ/repo` or `not found: PROJ/repo`.
 - Help for one group or subcommand only: `bbs help pr`, `bbs pr -h`, `bbs pr diff -h`. Cheaper than the full `bbs --help`.
 - `pr view` has no comment/task counts (the single-PR endpoint doesn't return them); use `pr comments`.
 
 ## Known gaps
 
 - Write commands are covered by `httptest` tests only, never run against the live server.
-- Untested live because the fixture repo lacks the data: `build status` and `tag list` with results (only `(none)` was seen), and `compare` between branches that actually differ (only success was checked, not the counts).
+- Untested live because the fixture repo lacks the data: `build status` and `tag list` with results (only `(none)` was seen), and a user whose slug differs from the username (only `httptest`).
 - No `branch list --details`.
 - `compare --diff` is rendered client-side from JSON (the server returns 406 for text there) and omits "No newline at end of file"; `pr diff` and `commit diff` are the server's own text diff.
 - `compare --stat` shows counts but not ADD/MODIFY types; plain `compare` shows types.

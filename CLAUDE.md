@@ -43,8 +43,8 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`.
 - **Per-command plumbing (`cmd/bbs/util.go`):**
   - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`.
-  - `parse` accepts flags and positionals in any order.
-  - `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`.
+  - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error.
+  - `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`. `allFlags` (`pr.go`) is the same with default 0, for lists that show everything by default.
   - `common.client()` loads config and builds the HTTP client.
   - Output goes through `emitList`/`printTSV`/`kv`, and `prune` builds the `--json` output.
 - **Repo argument:**
@@ -63,7 +63,7 @@ Details are in the ADR PATTERNS section.
 
 - **Commit diffs:** commit changes and diffs need `since=<first parent>`, or they come back empty.
 - **Compare:** the compare API's `from`/`to` are inverted; `compare` swaps them so the CLI keeps git's meaning. The API returns JSON only, so `compare --diff` is rendered client-side in `commit.go`.
-- **PR comments:** inline anchors come from each activity's `commentAnchor`, not from the comment object.
+- **PR comments:** inline anchors come from each activity's `commentAnchor`, not from the comment object. All activity pages are fetched, because threads span pages.
 
 ## Output contract
 
@@ -71,17 +71,17 @@ The skill documents this contract to agents, so any change to it is user-facing.
 
 - **Default output:** lean TSV with one header line, or `key: value` lines.
   - Dates are `YYYY-MM-DD` and hashes are 11 characters.
-  - Truncated lists end with `(more: --start N)`, where N is the server's `nextPageStart` unchanged. Never truncate silently.
-- **`--json` and `--raw`:** `--json` is pruned and `--raw` is the full response. In both modes the more-hint goes to stderr.
+  - Truncated lists end with `(more: --start N)`, where N is the server's `nextPageStart` unchanged. Never truncate silently. Two variants: `compare`'s two-list default names the mode (`(more: --commits --start N)`), and `pr comments`, which always fetches every activity so threads stay whole, caps root threads on the client (`(more: N threads, --limit 0)`).
+- **`--json` and `--raw`:** `--json` is pruned and `--raw` is the server's data, not a rebuilt shape (except `file cat`, `pr diff --stat` and `compare --stat`, which have no server JSON form and give the same as `--json`). In both modes the more-hint goes to stderr (`moreHintErr`), and an empty list is `[]`, never `{}`.
 - **Exit codes:** 1 for API errors, 2 for usage errors. Usage errors print a single line, not the full help.
 
 ## Tests
 
-- **Fake servers:** unit tests run `run([]string{...})` in-process via `capture`/`runOut` against one of two httptest servers.
+- **Fake servers:** unit tests run `run([]string{...})` in-process via `capture`/`runOut` (`captureBoth`/`runBoth` in `util_test.go` also return stderr) against one of two httptest servers.
   - `newFake` in `code_test.go` is keyed by path. A `text:` body is served only to `Accept: text/plain`; `text:\x00` does the reverse.
   - `prServer` in `pr_test.go` is keyed by `"METHOD path"` and records request bodies, which is how the write commands are checked.
   - Both set `BITBUCKET_URL`, `BITBUCKET_TOKEN` and a temporary `BITBUCKET_CONFIG`, which also keeps the context-path cache out of `~`.
-- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands. Add any new write subcommand to `liveDenied` and to the list in `TestLiveGuardDeniesWrites`.
+- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands. Mark a new write subcommand's usage line `(write)` and add it to `liveDenied`; `TestLiveGuardDeniesWrites` fails if a `(write)` subcommand is missing.
 
 ## Keep in sync when behaviour changes
 
