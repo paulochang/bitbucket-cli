@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,13 +14,12 @@ import (
 )
 
 func init() {
-	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE
-pr list --role author|reviewer|participant [--state S]   dashboard across repos (no repo arg; adds REPO column)
+	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH] | --role author|reviewer|participant [--state S]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE; --role = dashboard across repos (no repo arg; adds REPO column)
 pr view [PROJ/repo] ID                   key: value lines (incl. merge status), then description
-pr diff [PROJ/repo] ID [--path P] [--context N] [--stat]   unified diff as a/ b/ paths; --stat = per-file +/-
-pr changes [PROJ/repo] ID                TYPE PATH (MOVE a -> b)
-pr comments [PROJ/repo] ID [--all]       threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
-pr commits [PROJ/repo] ID                HASH, DATE, AUTHOR, MESSAGE
+pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context)
+pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
+pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
+pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D] [--reviewer USER]... [--draft]   (write)
 pr comment [PROJ/repo] ID --body B [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
@@ -45,10 +46,6 @@ type prMulti []string
 func (m *prMulti) String() string     { return strings.Join(*m, ",") }
 func (m *prMulti) Set(v string) error { *m = append(*m, v); return nil }
 
-func prBase(proj, slug string) string {
-	return client.API + "/projects/" + url.PathEscape(proj) + "/repos/" + url.PathEscape(slug)
-}
-
 // prWhich parses repo + PR id from positionals.
 func prWhich(pos []string) (base, id string, err error) {
 	proj, slug, rest, err := repoArg(pos)
@@ -62,20 +59,18 @@ func prWhich(pos []string) (base, id string, err error) {
 	if n, e := strconv.Atoi(id); e != nil || n <= 0 {
 		return "", "", usageError("invalid PR ID " + rest[0])
 	}
-	return prBase(proj, slug) + "/pull-requests/" + id, id, nil
+	return repo{proj, slug}.base() + "/pull-requests/" + id, id, nil
 }
 
-// prAll makes --limit default to "all" unless the user set it.
-func prAll(fs *flag.FlagSet, pg *paging) {
-	set := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "limit" {
-			set = true
-		}
-	})
-	if !set {
-		pg.limit = 0
-	}
+// allFlags is pageFlags for commands that list everything by default: the
+// flag itself is registered with default 0 so -h tells the truth.
+func allFlags(fs *flag.FlagSet) *paging {
+	pg := pageFlags(fs)
+	pg.limit = 0
+	f := fs.Lookup("limit")
+	f.DefValue = "0"
+	f.Usage = "max results (0 = all, the default)"
+	return pg
 }
 
 func prRef(m map[string]any, key string) string { return str(m, key, "displayId") }
@@ -155,7 +150,7 @@ func prList(args []string) error {
 		if len(rest) > 0 {
 			return usageError("unexpected argument " + rest[0])
 		}
-		path = prBase(proj, slug) + "/pull-requests"
+		path = repo{proj, slug}.base() + "/pull-requests"
 		q.Set("state", *state)
 		if *author != "" {
 			q.Set("role.1", "AUTHOR")
@@ -233,13 +228,13 @@ func prView(args []string) error {
 		return err
 	}
 	var merge map[string]any
-	if str(pr, "state") == "OPEN" {
+	if str(pr, "state") == "OPEN" && !c.raw { // --raw drops merge info: skip the request
 		if err := cl.Get(base+"/merge", nil, &merge); err != nil {
 			merge = nil // merge info is best-effort
 		}
 	}
 	if c.json {
-		if merge != nil && !c.raw {
+		if merge != nil {
 			pr["merge"] = merge
 		}
 		return c.printJSON(pr)
@@ -297,7 +292,7 @@ func prSlice(m map[string]any, key string) []map[string]any {
 func prDiff(args []string) error {
 	fs, c := newFlags("pr diff")
 	path := fs.String("path", "", "only this file")
-	ctx := fs.Int("context", -1, "context lines (default server: 10)")
+	ctx := fs.Int("context", 3, "context lines")
 	stat := fs.Bool("stat", false, "only per-file +/- counts")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -316,8 +311,18 @@ func prDiff(args []string) error {
 		ep = base + "/diff/" + escPath(p) // server-side single-file text diff
 	}
 	q := url.Values{}
-	if *ctx >= 0 {
+	if *stat {
+		q.Set("contextLines", "0") // only +/- counts are needed
+	} else if *ctx >= 0 {
 		q.Set("contextLines", strconv.Itoa(*ctx))
+	}
+	if c.json && !*stat {
+		// structured diff: the JSON endpoint is /diff, whole PR or one file
+		jep := base + "/diff"
+		if p := cleanPath(*path); p != "" {
+			jep += "/" + escPath(p)
+		}
+		return printDiff(c, cl, jep, q)
 	}
 	text, err := cl.GetPlain(ep, q)
 	if err != nil {
@@ -325,6 +330,13 @@ func prDiff(args []string) error {
 	}
 	text = prRewriteDiff(text)
 	if *stat {
+		if c.json {
+			rows := []map[string]any{}
+			for _, f := range prDiffFiles(text) {
+				rows = append(rows, map[string]any{"path": f.path, "added": f.add, "deleted": f.d})
+			}
+			return writeJSON(rows)
+		}
 		fmt.Print(prDiffStat(text))
 		return nil
 	}
@@ -383,7 +395,10 @@ func formatStat(files []fstat) string {
 	return b.String()
 }
 
-func prDiffStat(text string) string {
+func prDiffStat(text string) string { return formatStat(prDiffFiles(text)) }
+
+// prDiffFiles counts added/deleted lines per file in a unified diff.
+func prDiffFiles(text string) []fstat {
 	var files []fstat
 	inHunk := false
 	for _, l := range strings.Split(text, "\n") {
@@ -406,19 +421,18 @@ func prDiffStat(text string) string {
 			files[len(files)-1].d++
 		}
 	}
-	return formatStat(files)
+	return files
 }
 
 // ---- changes ----
 
 func prChanges(args []string) error {
 	fs, c := newFlags("pr changes")
-	pg := pageFlags(fs)
+	pg := allFlags(fs)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	prAll(fs, pg)
 	base, _, err := prWhich(pos)
 	if err != nil {
 		return err
@@ -434,17 +448,7 @@ func prChanges(args []string) error {
 	if done, err := c.emitList(vals, next); done || err != nil {
 		return err
 	}
-	if len(vals) == 0 {
-		fmt.Println("(none)")
-	}
-	for _, v := range vals {
-		m := decode(v)
-		p := str(m, "path", "toString")
-		if src := str(m, "srcPath", "toString"); src != "" {
-			p = src + " -> " + p
-		}
-		fmt.Println(str(m, "type") + " " + p)
-	}
+	printChanges(vals)
 	moreHint(next)
 	return nil
 }
@@ -453,12 +457,11 @@ func prChanges(args []string) error {
 
 func prCommits(args []string) error {
 	fs, c := newFlags("pr commits")
-	pg := pageFlags(fs)
+	pg := allFlags(fs)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	prAll(fs, pg)
 	base, _, err := prWhich(pos)
 	if err != nil {
 		return err
@@ -474,16 +477,7 @@ func prCommits(args []string) error {
 	if done, err := c.emitList(vals, next); done || err != nil {
 		return err
 	}
-	rows := [][]string{}
-	for _, v := range vals {
-		m := decode(v)
-		h := str(m, "id")
-		if len(h) > 11 {
-			h = h[:11]
-		}
-		rows = append(rows, []string{h, day(prMillis(m, "authorTimestamp")), str(m, "author", "name"), trim(str(m, "message"), 100)})
-	}
-	printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, rows)
+	printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, commitRows(vals))
 	moreHint(next)
 	return nil
 }
@@ -493,17 +487,17 @@ func prCommits(args []string) error {
 type prEvent struct {
 	ts   int64
 	text string
+	id   string // root comment id for thread events
 }
 
 func prComments(args []string) error {
 	fs, c := newFlags("pr comments")
-	pg := pageFlags(fs)
+	limit := fs.Int("limit", 0, "max root threads shown (default all; 0 = all)")
 	all := fs.Bool("all", false, "include approvals, rescopes, merges, ...")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	prAll(fs, pg)
 	base, _, err := prWhich(pos)
 	if err != nil {
 		return err
@@ -512,41 +506,55 @@ func prComments(args []string) error {
 	if err != nil {
 		return err
 	}
-	vals, next, err := cl.GetPaged(base+"/activities", nil, pg.limit, pg.start)
+	// Always fetch every activity: threads span pages (a reply and its root, or the
+	// EDITED and ADDED activities of one comment, can land on different pages).
+	vals, _, err := cl.GetPaged(base+"/activities", nil, 0, 0)
 	if err != nil {
 		return err
 	}
-	if done, err := c.emitList(vals, next); done || err != nil {
+	if c.raw {
+		_, err := c.emitList(vals, nil)
 		return err
 	}
 	acts := make([]map[string]any, len(vals))
 	nested := map[string]bool{}
+	rootOf := map[string]string{}          // reply id -> root comment id
 	anchors := map[string]map[string]any{} // from any activity of the comment (edits may omit it)
 	for i, v := range vals {
 		acts[i] = decode(v)
-		var walk func(cm map[string]any)
-		walk = func(cm map[string]any) {
+		var walk func(cm map[string]any, root string)
+		walk = func(cm map[string]any, root string) {
 			for _, r := range prSlice(cm, "comments") {
 				nested[str(r, "id")] = true
-				walk(r)
+				rootOf[str(r, "id")] = root
+				walk(r, root)
 			}
 		}
-		walk(prMap(acts[i], "comment"))
+		top := prMap(acts[i], "comment")
+		walk(top, str(top, "id"))
 		if an := prMap(acts[i], "commentAnchor"); an != nil {
-			if id := str(prMap(acts[i], "comment"), "id"); id != "" && anchors[id] == nil {
+			if id := str(top, "id"); id != "" && anchors[id] == nil {
 				anchors[id] = an
 			}
 		}
+	}
+	rootID := func(a map[string]any) string {
+		id := str(prMap(a, "comment"), "id")
+		if r, ok := rootOf[id]; ok {
+			return r
+		}
+		return id
 	}
 	// activities arrive newest first: the first sighting of a comment id is its
 	// latest state (edits) or its deletion; later sightings are skipped.
 	seen := map[string]bool{}
 	var events []prEvent
+	var threads []prEvent // events that are root comment threads
 	for _, a := range acts {
 		action := str(a, "action")
 		if action != "COMMENTED" {
 			if *all {
-				events = append(events, prEvent{prMillis(a, "createdDate"), prActivityLine(a)})
+				events = append(events, prEvent{ts: prMillis(a, "createdDate"), text: prActivityLine(a)})
 			}
 			continue
 		}
@@ -561,8 +569,36 @@ func prComments(args []string) error {
 		}
 		var b strings.Builder
 		prWriteComment(&b, cm, 0, anchors[id])
-		events = append(events, prEvent{prMillis(cm, "createdDate"), strings.TrimRight(b.String(), "\n")})
+		threads = append(threads, prEvent{prMillis(cm, "createdDate"), strings.TrimRight(b.String(), "\n"), id})
 	}
+	sort.SliceStable(threads, func(i, j int) bool { return threads[i].ts < threads[j].ts })
+	hidden := 0
+	dropped := map[string]bool{}
+	if *limit > 0 && len(threads) > *limit {
+		for _, t := range threads[*limit:] {
+			dropped[t.id] = true
+		}
+		hidden = len(threads) - *limit
+		threads = threads[:*limit]
+	}
+	hint := func() {
+		if hidden > 0 {
+			fmt.Fprintf(os.Stderr, "(more: %d threads, --limit 0)\n", hidden)
+		}
+	}
+	if c.json {
+		kept := make([]json.RawMessage, 0, len(vals))
+		for i, v := range vals {
+			if str(acts[i], "action") == "COMMENTED" && dropped[rootID(acts[i])] {
+				continue
+			}
+			kept = append(kept, v)
+		}
+		_, err := c.emitList(kept, nil)
+		hint()
+		return err
+	}
+	events = append(events, threads...)
 	if len(events) == 0 {
 		fmt.Println("(none)")
 	}
@@ -570,7 +606,9 @@ func prComments(args []string) error {
 	for _, e := range events {
 		fmt.Println(e.text)
 	}
-	moreHint(next)
+	if hidden > 0 {
+		fmt.Printf("(more: %d threads, --limit 0)\n", hidden)
+	}
 	return nil
 }
 
@@ -689,7 +727,7 @@ func prCreate(args []string) error {
 	if err != nil {
 		return err
 	}
-	base := prBase(proj, slug)
+	base := repo{proj, slug}.base()
 	if *to == "" {
 		var db map[string]any
 		if err := cl.Get(base+"/default-branch", nil, &db); err != nil {
@@ -792,15 +830,11 @@ func prReview(name, status, past string, args []string) error {
 	if err != nil {
 		return err
 	}
-	user, err := cl.Username()
+	u, err := currentUser(cl)
 	if err != nil {
 		return err
 	}
-	slug := user
-	var u map[string]any
-	if err := cl.Get(client.API+"/users/"+url.PathEscape(user), nil, &u); err == nil && str(u, "slug") != "" {
-		slug = str(u, "slug")
-	}
+	user, slug := str(u, "name"), str(u, "slug")
 	body := map[string]any{"user": map[string]any{"name": user}, "approved": status == "APPROVED", "status": status}
 	var out map[string]any
 	if err := cl.Put(base+"/participants/"+url.PathEscape(slug), body, &out); err != nil {

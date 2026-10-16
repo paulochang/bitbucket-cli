@@ -65,7 +65,7 @@ func buildUsage() string {
 	b.WriteString(`
 Repo args: PROJ/repo as first positional; omitted = inferred from 'git remote get-url origin'.
 Lists: tab-separated with one header line; if more results exist the last line is '(more: --start N)'.
-All commands accept --json (pruned), --raw (full response), --insecure, --ca-file; list commands accept --limit N (default 25, 0 = all) and --start N.
+All commands accept --json (pruned), --raw (full response), --insecure, --ca-file; list commands accept --limit N (default 25, 0 = all) and --start N (exceptions: pr changes|commits default to all; pr comments has --limit on threads only, no --start).
 Help: 'bbs help <command>' or 'bbs <command> [sub] -h' prints just that usage and flags.
 Environment: BITBUCKET_URL BITBUCKET_TOKEN BITBUCKET_INSECURE BITBUCKET_CA_FILE BITBUCKET_CONFIG
 `)

@@ -177,10 +177,10 @@ func TestPrChangesCommits(t *testing.T) {
 		"GET " + prPath + "/9/commits": `{"isLastPage":true,"values":[{"id":"0123456789abcdef","authorTimestamp":1781280768647,"author":{"name":"me"},"message":"hi\nbody"}]}`,
 	})
 	defer done()
-	if out := capture(func() { prChanges([]string{"P/r", "9"}) }); out != "MODIFY a\nMOVE c -> b\n" {
+	if out := capture(func() { prChanges([]string{"P/r", "9"}) }); out != "MODIFY a\nMOVE b (from c)\n" {
 		t.Fatalf("%q", out)
 	}
-	if out := capture(func() { prCommits([]string{"P/r", "9"}) }); !strings.Contains(out, "0123456789a\t2026-06-12\tme\thi body\n") {
+	if out := capture(func() { prCommits([]string{"P/r", "9"}) }); !strings.Contains(out, "0123456789a\t2026-06-12\tme\thi\n") {
 		t.Fatalf("%q", out)
 	}
 }
@@ -241,7 +241,7 @@ func TestPrComment(t *testing.T) {
 
 func TestPrReviewMergeDecline(t *testing.T) {
 	reqs, done := prServer(t, map[string]string{
-		"GET /rest/api/1.0/users/alice.example":           `{"slug":"alice.example"}`,
+		"GET /rest/api/1.0/users":                       `{"isLastPage":true,"values":[{"name":"alice.example","slug":"alice.example"}]}`,
 		"PUT " + prPath + "/9/participants/alice.example": `{"status":"NEEDS_WORK"}`,
 		"GET " + prPath + "/9":                          `{"id":9,"version":4}`,
 		"POST " + prPath + "/9/merge":                   `{"state":"MERGED"}`,
