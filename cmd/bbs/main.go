@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 // cmd is a top-level command. usage holds one or more lines (each indented by
@@ -67,26 +68,31 @@ Repo args: PROJ/repo as first positional; omitted = inferred from 'git remote ge
 Lists: tab-separated with one header line; if more results exist the last line is '(more: --start N)'.
 All commands accept --json (pruned), --raw (full response), --insecure, --ca-file; list commands accept --limit N (default 25, 0 = all) and --start N (exceptions: pr changes|commits default to all; pr comments has --limit on threads only, no --start).
 Help: 'bbs help <command>' or 'bbs <command> [sub] -h' prints just that usage and flags.
-Environment: BITBUCKET_URL BITBUCKET_TOKEN BITBUCKET_INSECURE BITBUCKET_CA_FILE BITBUCKET_CONFIG
+Environment: BITBUCKET_URL BITBUCKET_TOKEN BITBUCKET_INSECURE BITBUCKET_CA_FILE BITBUCKET_CONFIG BBS_LOG BBS_LOG_FILE
 `)
 	return b.String()
 }
 
 func main() {
-	err := run(os.Args[1:])
+	start := time.Now()
+	args := os.Args[1:]
+	err := run(args)
+	code, kind := 0, logKind(err)
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 	case err == errNoCommand:
 		// Bare `bbs`: the one usage error that shows the full help.
 		fmt.Fprintf(os.Stderr, "error: %v\n\n%s", err, buildUsage())
-		os.Exit(2)
+		code = 2
 	case errors.As(err, new(unknownError)), errors.As(err, new(usageError)):
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(2)
+		code = 2
 	default:
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
+		code = 1
 	}
+	logRun(args, err, code, kind, time.Since(start))
+	os.Exit(code)
 }
 
 func run(args []string) error {

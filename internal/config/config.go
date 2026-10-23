@@ -49,6 +49,19 @@ func CachePath() string {
 	return filepath.Join(d, "cache.json")
 }
 
+// LogPath returns the usage log file: BBS_LOG_FILE when non-empty, else bbs.log
+// next to the config file. "" (home dir unknown) means logging is off.
+func LogPath() string {
+	if p := os.Getenv("BBS_LOG_FILE"); p != "" {
+		return p
+	}
+	d, err := dir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "bbs.log")
+}
+
 // Load reads the config file (if present) and overlays environment variables.
 func Load() (*Config, error) {
 	c := &Config{}

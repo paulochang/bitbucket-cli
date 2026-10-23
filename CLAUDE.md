@@ -55,7 +55,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - `GetPlain` fetches text diffs and must send exactly `Accept: text/plain`, or the server returns JSON or 406.
   - Errors decode to `error: bitbucket: HTTP <code>: msg`, and HTML 404s get friendlier messages.
   - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
-- **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`.
+- **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`. `LogPath()` gives the usage log: `BBS_LOG_FILE` when non-empty, else `bbs.log` next to the config file (`""` = logging off). `BBS_LOG=off|all` switches logging off or to log successes too.
 
 ### Server quirks that shape the code
 
@@ -81,10 +81,12 @@ The skill documents this contract to agents, so any change to it is user-facing.
   - `newFake` in `code_test.go` is keyed by path. A `text:` body is served only to `Accept: text/plain`; `text:\x00` does the reverse.
   - `prServer` in `pr_test.go` is keyed by `"METHOD path"` and records request bodies, which is how the write commands are checked.
   - Both set `BITBUCKET_URL`, `BITBUCKET_TOKEN` and a temporary `BITBUCKET_CONFIG`, which also keeps the context-path cache out of `~`.
+  - Tests that run the real `main()` (`runMainHelper` in `usage_test.go`) also set `HOME`, `BITBUCKET_CONFIG`, `BBS_LOG_FILE=` and `BBS_LOG=`, so the usage log never reaches the real `~`. Log tests set `BBS_LOG_FILE` to a temp file.
 - **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands. Mark a new write subcommand's usage line `(write)` and add it to `liveDenied`; `TestLiveGuardDeniesWrites` fails if a `(write)` subcommand is missing.
 
 ## Keep in sync when behaviour changes
 
 - `skill/bitbucket-cli/SKILL.md`: `~/.claude/skills/bitbucket-cli` is a symlink to this directory, so edit it here. It records measured output, not assumptions; check claims against the live server.
+- Before editing the skill, check `bbs log --group --kind unknown` and `--kind usage` for wording that agents get wrong.
 - `docs/ADR.md` and the index ADR copy.
 - Reinstall the binary with `go install ./cmd/bbs`.

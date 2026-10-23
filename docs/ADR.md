@@ -32,12 +32,14 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - `commit.go`: commit, compare, and the JSON-to-unified-diff renderer
   - `file.go`: cat, ls, find
   - `search.go`: code search
+  - `log.go`: the usage log (`logRun`, `logKind`, `redactArgs`) and `bbs log`, which reads it back
 - **`internal/client`:** the HTTP client and error decoding (`error: bitbucket: HTTP <code>: msg`).
   - `GetPaged` follows `nextPageStart` until `--limit` is reached, fetching at most 100 per page. A page with `isLastPage:false` whose `nextPageStart` does not advance is an error (`server did not advance paging`), never a silent end; `file ls` and `listFiles` (`file find`, `file ls -r`) check the same.
   - `GetText` fetches `/raw/` file text and `GetPlain` fetches text diffs.
   - `Post`, `Put` and `Delete` back the write commands.
   - `detect.go` finds the context path (see PATTERNS).
 - **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` from the environment, or from `~/.config/bitbucket-cli/config.json`.
+  - `LogPath()` sits next to `CachePath()`: `BBS_LOG_FILE` when non-empty, else `bbs.log` in the config directory, and `""` when the home directory is unknown (logging off).
   - `BITBUCKET_INSECURE` is parsed with `strconv.ParseBool`, and an explicit false overrides the config file.
   - It deliberately does NOT load `.env`. Callers source it by absolute path (`set -a; . /abs/path/.env; set +a`).
   - Callers must not `cd` to do so, because the working directory decides which repo is inferred.
@@ -59,7 +61,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - Paged lists end with `(more: --start N)`, where N is the server's `nextPageStart` unchanged.
   - `--json` is pruned (nested repos collapse to `PROJ/slug`). `--raw` is the server's data: diffs print the body unchanged, lists print the server's values as one array (`search` and `file ls` included), and `serverinfo`/`repo view` add nothing (`baseUrl`/`defaultBranch` are `--json` only). Both put every more-hint on stderr, `search` included.
   - An empty list is `[]` under `--json` (prune empties it, `printGeneric` keeps the list type). Wrappers keep theirs too: `search` gives `{"results":[],"total":0}`, `compare` `{"changes":[],"commits":[]}`, diffs `{"diffs":[]}`.
-  - Diff `--json` is `leanDiff`, built from the decoded `diffResp`: paths and lines are plain strings, and `binary`/`truncated` appear only when true (315 KB against 409 KB before, with the 3-line default, and 1.8 MB raw on a 38-file PR). It goes to `writeJSON` unpruned: prune drops `""`, which would lose blank diff lines..
+  - Diff `--json` is `leanDiff`, built from the decoded `diffResp`: paths and lines are plain strings, and `binary`/`truncated` appear only when true (315 KB against 409 KB before, with the 3-line default, and 1.8 MB raw on a 38-file PR). It goes to `writeJSON` unpruned: prune drops `""`, which would lose blank diff lines.
   - `file cat --json` is `{path, at, content}`; `pr diff --stat --json` and `compare --stat --json` are `[{path, added, deleted}]`. None has a server JSON form, so `--raw` gives the same.
   - `file cat --lines` starting past the end prints `(file has N lines)` instead of nothing, on stderr under `--json`/`--raw`. `file ls` on a file prints the path, or `[{name, type: FILE}]` under `--json`.
   - `search --json` lists hit lines as `[{line, text}]` in numeric order; a map keyed by line number sorted them as text.
@@ -92,8 +94,16 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - Exit code 1 means an API error; 2 means a usage error.
   - `merge` and `decline` fetch the PR's version first. Reviews use `PUT /participants/{slug}`, with the slug looked up as in STACK.
   - Every write prints one confirmation line.
+- **Usage log:**
+  - `main()` works out the exit code and a kind, calls `logRun`, then exits. Kinds: `unknown` (unknown command or subcommand; a bare `bbs` too, checked before the `usageError` test because `errNoCommand` is one), `usage`, `api` (with the HTTP status) and `error`. Failed runs are always logged; `BBS_LOG=all` adds successes and `-h`, `BBS_LOG=off` disables it.
+  - Records are JSONL: timestamp, build revision (`debug.ReadBuildInfo`, 11 chars, `+dirty`), kind, exit, status, redacted args, error, cwd, `agent` (`CLAUDECODE` set) and duration. The cwd is kept because it decides the inferred repo.
+  - `redactArgs` replaces the values of `--body`, `--description`, `--title` and `--message` with `<N chars>` in the `--f v`, `--f=v`, `-f v` and `-f=v` forms and stops at `--`. The token is never in argv, and file contents behind `--body-file` are never read into the log. The file is created with mode 0600.
+  - Logging never fails a run: every error is ignored and output and exit code are unchanged. At 1 MiB the file is renamed to `bbs.log.1` (one generation).
+  - `bbs log` reads it back (TSV, newest first; `--group` collapses to count, kind, command and error with quoted input normalised, for reviewing which skill wording agents get wrong).
+  - Tests that run `main()` clear `BBS_LOG_FILE`/`BBS_LOG` and point `HOME` and `BITBUCKET_CONFIG` into a temp dir, so the log never reaches the real `~`.
 
 ## TRADEOFFS
+- **Usage log:** a local file only. Nothing is sent anywhere, and there is no telemetry. The cost is that argv and cwd are on disk (0600, free-text flags redacted); search terms and paths are kept because they are what makes the log useful.
 - **Write commands:** they are tested only with httptest, never against the live server, to keep the live server safe.
 - **Tests:**
   - Unit tests (`go test ./...`) use `httptest` fakes and need no network.

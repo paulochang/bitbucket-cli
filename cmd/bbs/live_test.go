@@ -683,5 +683,10 @@ func TestLiveErrorPaths(t *testing.T) {
 		if r.out != "" {
 			t.Errorf("stdout should be empty")
 		}
+		// The failed run was logged next to the temporary config, never in ~.
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(liveCfg), "bbs.log"))
+		if err != nil || !strings.Contains(string(b), `"kind":"unknown"`) || !strings.Contains(string(b), "frobnicate") {
+			t.Errorf("no unknown-command record in the temporary bbs.log: %v %q", err, firstN(string(b), 200))
+		}
 	})
 }

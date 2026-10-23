@@ -10,7 +10,7 @@ Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live 
 
 ## Configuration
 
-The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Bearer, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE`, `BITBUCKET_CONFIG`) or `~/.config/bitbucket-cli/config.json`. It does **not** load `.env` itself. Each Bash call is a fresh shell, so load the `.env` inline by absolute path, **without `cd`**: the working directory decides which repo is inferred.
+The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Bearer, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE`, `BITBUCKET_CONFIG`; `BBS_LOG` and `BBS_LOG_FILE` control the usage log) or `~/.config/bitbucket-cli/config.json`. It does **not** load `.env` itself. Each Bash call is a fresh shell, so load the `.env` inline by absolute path, **without `cd`**: the working directory decides which repo is inferred.
 
 ```bash
 set -a && . /path/to/bitbucket-cli/.env && set +a && bbs pr view 9
@@ -46,6 +46,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs file find [R] PATTERN [--at REF]` | Cap 200. `*` does not cross `/`, `**` does; a pattern without `/` matches basenames; `[!x]` negates a class; plain text = case-insensitive substring |
 | `bbs search QUERY... [--project P] [--repo PROJ/repo] [--ext E]` | Code search; `--repo` needs the full `PROJ/repo`. Prints `PROJ/repo:path` then `  LINE: text` (max 5 per file, then `... +N more`), footer `(N files)` = total matching files. `--json` = `{"results":[{repo,file,hits,lines:[{line,text}]}],"total":N}`, lines in numeric order. `--limit`/`--start` count files, not hits. `project:`/`repo:`/`ext:` modifiers come from the flags |
 | `bbs build status [R] COMMIT_OR_REF` | STATE, KEY, NAME, DATE, URL; `(none)` when no builds |
+| `bbs log [--kind K] [--since YYYY-MM-DD] [--group] [--all]` | The local usage log (see Usage log), newest first: DATE, KIND, EXIT, ARGS, ERROR; `--group` gives COUNT, KIND, COMMAND, ERROR, most frequent first; `--all` also reads the rotated file; `(none)` / `[]` when empty |
 
 ## Output conventions
 
@@ -63,6 +64,10 @@ Reviewing a PR:
 5. `file cat --at <from-branch> --lines A:B` for surrounding context
 
 Exploring an unknown repo: `repo view` → `file ls` → `file find` → `search` → `file cat --lines`.
+
+## Usage log
+
+Every failed run (exit 1 or 2) is appended as one JSON line to `bbs.log`, next to `config.json` (`~/.config/bitbucket-cli/bbs.log`; override with `BBS_LOG_FILE`). Its `kind` is `unknown` (unknown command or subcommand), `usage` (bad flags or positionals), `api` (an HTTP error, with its status) or `error`. Values of `--body`, `--description`, `--title` and `--message` are replaced by `<N chars>`; the token is never in argv. `BBS_LOG=all` also logs successful runs and `-h`; `BBS_LOG=off` disables it. Logging never changes output or exit code, and the file rotates to `bbs.log.1` above 1 MiB. Nothing is sent anywhere. `bbs log --group --kind unknown` and `--kind usage` show which commands and flags agents get wrong, so check them before editing this skill.
 
 ## Write commands: ask first
 

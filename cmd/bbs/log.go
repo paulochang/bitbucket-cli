@@ -1,0 +1,318 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/paulochang/bitbucket-cli/internal/client"
+	"github.com/paulochang/bitbucket-cli/internal/config"
+)
+
+func init() {
+	register(cmd{name: "log", order: 95, usage: "log [--kind unknown|usage|api|error] [--since YYYY-MM-DD] [--group] [--all] [--limit N] [--start N]   local log of failed runs, newest first: DATE, KIND, EXIT, ARGS, ERROR; --group = COUNT, KIND, COMMAND, ERROR sorted by count; --all adds the rotated file", run: logMain})
+}
+
+// logMaxBytes is the size at which bbs.log is rotated to bbs.log.1 (a var so tests can lower it).
+var logMaxBytes int64 = 1 << 20
+
+// logRecord is one JSONL line of bbs.log.
+type logRecord struct {
+	TS     string   `json:"ts"`
+	V      string   `json:"v"`
+	Kind   string   `json:"kind"`
+	Exit   int      `json:"exit"`
+	Status int      `json:"status,omitempty"`
+	Args   []string `json:"args"`
+	Err    string   `json:"err,omitempty"`
+	Cwd    string   `json:"cwd,omitempty"`
+	Agent  bool     `json:"agent"`
+	MS     int64    `json:"ms"`
+}
+
+// logKind classifies a run's result: ok, help, unknown (unknown command or
+// subcommand, bare `bbs`), usage, api (an HTTP error) or error. A bare `bbs` is
+// a usageError value, so it is checked before the usageError test.
+func logKind(err error) string {
+	var ce *client.Error
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, flag.ErrHelp):
+		return "help"
+	case err == errNoCommand, errors.As(err, new(unknownError)):
+		return "unknown"
+	case errors.As(err, new(usageError)):
+		return "usage"
+	case errors.As(err, &ce):
+		return "api"
+	}
+	return "error"
+}
+
+// logRun appends a record of this run to the usage log. By default only failed
+// runs are logged; BBS_LOG=all adds successes and -h, BBS_LOG=off disables it.
+// It never changes output or exit code: every error here is ignored.
+func logRun(args []string, err error, code int, kind string, dur time.Duration) {
+	mode := strings.ToLower(os.Getenv("BBS_LOG"))
+	if mode == "off" || (code == 0 && mode != "all") {
+		return
+	}
+	path := config.LogPath()
+	if path == "" {
+		return
+	}
+	rec := logRecord{
+		TS: time.Now().Format(time.RFC3339), V: buildRev(), Kind: kind, Exit: code,
+		Args: redactArgs(args), Agent: os.Getenv("CLAUDECODE") != "", MS: dur.Milliseconds(),
+	}
+	rec.Cwd, _ = os.Getwd()
+	if err != nil {
+		rec.Err = err.Error()
+		var ce *client.Error
+		if errors.As(err, &ce) {
+			rec.Status = ce.Status
+		}
+	}
+	line, jerr := json.Marshal(rec)
+	if jerr != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	if fi, serr := os.Stat(path); serr == nil && fi.Size() > logMaxBytes {
+		_ = os.Rename(path, path+".1")
+	}
+	f, oerr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if oerr != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(line, '\n'))
+}
+
+// buildRev is the VCS revision the binary was built from (11 chars, "+dirty"
+// when modified), so stale binaries can be told apart in the log.
+func buildRev() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	rev, dirty := "", false
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return "unknown"
+	}
+	if len(rev) > 11 {
+		rev = rev[:11]
+	}
+	if dirty {
+		rev += "+dirty"
+	}
+	return rev
+}
+
+// redactedFlags take free text that must not reach the log; their values become "<N chars>".
+var redactedFlags = map[string]bool{"body": true, "description": true, "title": true, "message": true}
+
+// redactArgs returns a copy of args with the values of the free-text flags
+// replaced, in the --f v, --f=v, -f v and -f=v forms. Nothing after "--" is a flag.
+func redactArgs(args []string) []string {
+	out := make([]string, len(args))
+	copy(out, args)
+	for i := 0; i < len(out); i++ {
+		a := out[i]
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		name, _, hasEq := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !redactedFlags[name] {
+			continue
+		}
+		if hasEq {
+			out[i] = a[:strings.Index(a, "=")+1] + redacted(a[strings.Index(a, "=")+1:])
+		} else if i+1 < len(out) {
+			out[i+1] = redacted(out[i+1])
+			i++
+		}
+	}
+	return out
+}
+
+func redacted(v string) string { return fmt.Sprintf("<%d chars>", utf8.RuneCountInString(v)) }
+
+// logEntry is a record as read back by `bbs log`.
+type logEntry = logRecord
+
+// quotedRe matches a double-quoted span in an error message (user input, e.g. a typo).
+var quotedRe = regexp.MustCompile(`"[^"]*"`)
+
+var logKinds = []string{"unknown", "usage", "api", "error", "help", "ok"}
+
+func logMain(args []string) error {
+	fs, c := newFlags("log")
+	kind := fs.String("kind", "", "only this kind: unknown|usage|api|error (help|ok with BBS_LOG=all)")
+	since := fs.String("since", "", "only records on or after this date (YYYY-MM-DD)")
+	group := fs.Bool("group", false, "collapse to count, kind, command, error; most frequent first")
+	all := fs.Bool("all", false, "also read the rotated bbs.log.1")
+	p := pageFlags(fs)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageError("log takes no positional arguments")
+	}
+	if *kind != "" && !inList(logKinds, *kind) {
+		return usageError(fmt.Sprintf("--kind must be one of %s", strings.Join(logKinds, "|")))
+	}
+	if *since != "" {
+		if _, err := time.Parse("2006-01-02", *since); err != nil {
+			return usageError("--since must be YYYY-MM-DD")
+		}
+	}
+	c.json = c.json || c.raw
+
+	// Oldest first as written (the rotated file is older), filtered, then reversed.
+	var recs []logEntry
+	if path := config.LogPath(); path != "" {
+		files := []string{path}
+		if *all {
+			files = []string{path + ".1", path}
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				continue
+			}
+			for _, l := range strings.Split(string(b), "\n") {
+				var r logEntry
+				if json.Unmarshal([]byte(l), &r) != nil || r.Kind == "" {
+					continue
+				}
+				if (*kind != "" && r.Kind != *kind) || (*since != "" && len(r.TS) >= 10 && r.TS[:10] < *since) {
+					continue
+				}
+				recs = append(recs, r)
+			}
+		}
+	}
+	for i, j := 0, len(recs)-1; i < j; i, j = i+1, j-1 {
+		recs[i], recs[j] = recs[j], recs[i]
+	}
+
+	if *group {
+		return logGroups(c, recs, p)
+	}
+	page, next := pageOf(recs, p)
+	if c.json {
+		out := make([]any, len(page))
+		for i, r := range page {
+			out[i] = r
+		}
+		if err := c.printJSON(out); err != nil {
+			return err
+		}
+		moreHintErr(next)
+		return nil
+	}
+	rows := make([][]string, len(page))
+	for i, r := range page {
+		rows[i] = []string{datePart(r.TS), r.Kind, fmt.Sprint(r.Exit), strings.Join(r.Args, " "), trim(r.Err, 160)}
+	}
+	printTSV([]string{"date", "kind", "exit", "args", "error"}, rows)
+	moreHint(next)
+	return nil
+}
+
+func datePart(ts string) string {
+	if len(ts) >= 10 {
+		return ts[:10]
+	}
+	return ts
+}
+
+// pageOf applies --limit/--start (limit 0 = all) and returns the next start, nil when exhausted.
+func pageOf[T any](xs []T, p *paging) ([]T, *int) {
+	if p.start >= len(xs) {
+		return nil, nil
+	}
+	xs = xs[p.start:]
+	if p.limit > 0 && len(xs) > p.limit {
+		n := p.start + p.limit
+		return xs[:p.limit], &n
+	}
+	return xs, nil
+}
+
+type logGroup struct {
+	Count   int    `json:"count"`
+	Kind    string `json:"kind"`
+	Command string `json:"command"`
+	Error   string `json:"error,omitempty"`
+}
+
+// logCommand is the first one or two args: the second only when it isn't a flag.
+func logCommand(args []string) string {
+	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+		return args[0] + " " + args[1]
+	}
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
+}
+
+// logGroups prints the --group view: identical failures collapse, most frequent first.
+func logGroups(c *common, recs []logEntry, p *paging) error {
+	idx := map[[3]string]int{}
+	var groups []logGroup
+	for _, r := range recs { // newest first, so ties keep the most recent on top
+		g := logGroup{Count: 1, Kind: r.Kind, Command: logCommand(r.Args), Error: quotedRe.ReplaceAllString(oneLine(r.Err), `""`)}
+		key := [3]string{g.Kind, g.Command, g.Error}
+		if i, ok := idx[key]; ok {
+			groups[i].Count++
+			continue
+		}
+		idx[key] = len(groups)
+		groups = append(groups, g)
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Count > groups[j].Count })
+	page, next := pageOf(groups, p)
+	if c.json {
+		out := make([]any, len(page))
+		for i, g := range page {
+			out[i] = g
+		}
+		if err := c.printJSON(out); err != nil {
+			return err
+		}
+		moreHintErr(next)
+		return nil
+	}
+	rows := make([][]string, len(page))
+	for i, g := range page {
+		rows[i] = []string{fmt.Sprint(g.Count), g.Kind, g.Command, trim(g.Error, 160)}
+	}
+	printTSV([]string{"count", "kind", "command", "error"}, rows)
+	moreHint(next)
+	return nil
+}

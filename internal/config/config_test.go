@@ -25,3 +25,25 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 		t.Fatal(CachePath())
 	}
 }
+
+func TestLogPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BITBUCKET_CONFIG", filepath.Join(dir, "config.json"))
+	t.Setenv("BBS_LOG_FILE", "")
+	if got := LogPath(); got != filepath.Join(dir, "bbs.log") {
+		t.Errorf("default: %q", got)
+	}
+	t.Setenv("BBS_LOG_FILE", "/tmp/elsewhere.log")
+	if got := LogPath(); got != "/tmp/elsewhere.log" {
+		t.Errorf("override: %q", got)
+	}
+}
+
+func TestLogPathNoHome(t *testing.T) {
+	t.Setenv("BITBUCKET_CONFIG", "")
+	t.Setenv("BBS_LOG_FILE", "")
+	t.Setenv("HOME", "")
+	if got := LogPath(); got != "" {
+		t.Errorf("no home dir: %q, want logging off", got)
+	}
+}
