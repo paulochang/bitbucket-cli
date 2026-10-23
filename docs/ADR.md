@@ -5,7 +5,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 ## PURPOSE
 `bbs` is a token-efficient CLI for a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git), built mainly for AI agents.
 - Most of its commands are reads: PRs, diffs, comments, files, code search, commits, branches and build status.
-- It also has a few write commands (pr create/comment/approve/unapprove/needs-work/merge/decline). An agent may run these only after the user explicitly asks.
+- It also has a few write commands (pr create/comment/comment edit/approve/unapprove/needs-work/merge/decline). An agent may run these only after the user explicitly asks.
 - The companion skill is `~/.claude/skills/bitbucket-cli/SKILL.md`.
 - Its conventions come from the sibling project `jira-cli` (Jira Server 9.17.4).
 
@@ -87,6 +87,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - Replies nest under `comments[]` and are deduplicated by id.
   - Markers: `(old)` for the old side of the diff, `(outdated)`, `[resolved]`, and `TASK OPEN` / `TASK RESOLVED` for BLOCKER severity.
   - `pr comment view` is `GET .../comments/{id}` plus `prCommentRoot`. The single GET has no `parent` key (live, 8.19.29): its keys are `author comments createdDate id permittedOperations properties severity state text threadResolved updatedDate version`, and a resolved root adds `threadResolvedDate` and `threadResolver`. `RestComment` documents `parent` and `reply`, but the server returns neither, and no query parameter asks for them.
+  - `pr comment edit` reads, then writes: `GET .../comments/{id}` (for `version`, `permittedOperations.editable` and `threadResolved`), then `PUT .../comments/{id}` with `{"text", "version"}`. The version is sent as a JSON number and may be 0 (`num` checks presence, not non-zero); a response without it is an error rather than a guess. Not editable (only the author can) and resolved thread are refused before any PUT. `prMapWriteErr(err, cid, forbidden)` maps the PUT errors, and the thread and task PUTs reuse it: a 409 is "changed since it was read; run again" unless `Exceptions` or the message mention archived (then the server text passes through); a 401/403 with JSON messages is `forbidden: <server message>`; a JSON-less 401 keeps the token-rejected text. **Assumed, not verified live (a PUT would change shared data): a PUT with only `text` and `version` keeps `severity` and `threadResolved`.**
   - `fromId` on `activities` starts the page at the activity of the thread's root, for a reply too (including replies two levels deep). Replies have no activity of their own. An unknown id is an HTML 404.
   - A reply reports its thread's `threadResolved`, so a failed reply needs one GET of the target, with no root lookup. Only a root carries `threadResolver`/`threadResolvedDate`.
   - `version` can be 0 (replies often are). It is printed, and `--json` keeps it, because `prune` drops only nulls and empty strings, arrays and objects, never 0 or false.

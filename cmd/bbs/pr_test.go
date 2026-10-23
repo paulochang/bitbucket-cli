@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -464,4 +465,54 @@ func TestPrBodyFiles(t *testing.T) {
 	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description", "a", "--description-file", f}); !errors.As(err, new(usageError)) {
 		t.Fatal(err)
 	}
+}
+
+// seqResp is one canned response of prSeqServer.
+type seqResp struct {
+	status int
+	body   string
+}
+
+// prSeqServer is prServer for stateful sequences. routes maps "METHOD path" to a
+// FIFO of responses; the last entry repeats once the queue is used up. Requests
+// are recorded in order (method, path, query, body) behind a mutex; read the
+// returned slice after the command returned. Unrouted requests are 404 JSON.
+// It sets BITBUCKET_URL, BITBUCKET_TOKEN and a temporary BITBUCKET_CONFIG.
+func prSeqServer(t *testing.T, routes map[string][]seqResp) (*[]prReq, func()) {
+	t.Helper()
+	var mu sync.Mutex
+	var reqs []prReq
+	next := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		reqs = append(reqs, prReq{r.Method, r.URL.Path, r.URL.RawQuery, string(b)})
+		if r.URL.Path == "/rest/api/1.0/application-properties" {
+			w.Header().Set("X-AUSERNAME", "alice.example")
+			w.Write([]byte(`{}`))
+			return
+		}
+		key := r.Method + " " + r.URL.Path
+		seq := routes[key]
+		if len(seq) == 0 {
+			w.WriteHeader(404)
+			w.Write([]byte(`{"errors":[{"message":"no route"}]}`))
+			return
+		}
+		i := next[key]
+		if i >= len(seq) {
+			i = len(seq) - 1
+		} else {
+			next[key]++
+		}
+		if seq[i].status != 0 {
+			w.WriteHeader(seq[i].status)
+		}
+		w.Write([]byte(seq[i].body))
+	}))
+	t.Setenv("BITBUCKET_URL", srv.URL)
+	t.Setenv("BITBUCKET_TOKEN", "tok")
+	t.Setenv("BITBUCKET_CONFIG", t.TempDir()+"/config.json")
+	return &reqs, srv.Close
 }

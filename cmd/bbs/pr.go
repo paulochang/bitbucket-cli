@@ -24,6 +24,7 @@ pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUT
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--draft]   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
+pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-)   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved; a stale version is "changed since it was read; run again"   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
 pr decline [PROJ/repo] ID                (write)`, run: prMain})
@@ -805,6 +806,9 @@ func prComment(args []string) error {
 	if len(args) > 0 && args[0] == "view" {
 		return prCommentView(args[1:])
 	}
+	if len(args) > 0 && args[0] == "edit" {
+		return prCommentEdit(args[1:])
+	}
 	fs, c := newFlags("pr comment")
 	text := fs.String("body", "", "comment text")
 	textFile := fs.String("body-file", "", "read the comment text from a file (- for stdin)")
@@ -819,6 +823,9 @@ func prComment(args []string) error {
 	}
 	if inList(pos, "view") {
 		return usageError(`"view" is a subcommand and goes first: bbs pr comment view [PROJ/repo] ID COMMENT_ID`)
+	}
+	if inList(pos, "edit") {
+		return usageError(`"edit" is a subcommand and goes first: bbs pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-)`)
 	}
 	base, _, err := prWhich(pos)
 	if err != nil {
@@ -977,6 +984,84 @@ func prCommentView(args []string) error {
 		fmt.Println(t)
 	}
 	return nil
+}
+
+// prCommentEdit changes the text of a comment. It reads the comment first: the
+// PUT needs its current version (a JSON number, 0 included), and the checks for
+// "not yours" and "thread resolved" can then fail before anything is sent.
+func prCommentEdit(args []string) error {
+	fs, c := newFlags("pr comment edit")
+	text := fs.String("body", "", "the new comment text")
+	textFile := fs.String("body-file", "", "read the new text from a file (- for stdin)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base, _, cid, err := prWhich2(pos)
+	if err != nil {
+		return err
+	}
+	if *text == "" && *textFile == "" {
+		return usageError("pr comment edit needs --body or --body-file")
+	}
+	body, err := readBody(*text, *textFile, "--body", "--body-file", true)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+		return err
+	}
+	if ed, _ := prMap(cm, "permittedOperations")["editable"].(bool); !ed {
+		return fmt.Errorf("can't edit #%s: only its author can", cid)
+	}
+	if resolved, _ := cm["threadResolved"].(bool); resolved {
+		return errors.New("thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen")
+	}
+	v, ok := num(cm, "version")
+	if !ok {
+		return fmt.Errorf("comment #%s has no version in the server's answer; can't edit it safely", cid)
+	}
+	var out map[string]any
+	if err := cl.Put(base+"/comments/"+cid, map[string]any{"text": body, "version": v}, &out); err != nil {
+		return prMapWriteErr(err, cid, "can't edit #"+cid+": only its author can")
+	}
+	nv, _ := num(out, "version")
+	return prDone(c, "edited #"+cid+" (version "+strconv.FormatFloat(nv, 'f', -1, 64)+")", out)
+}
+
+// prMapWriteErr rewrites the errors of a comment-family PUT (edit now; thread
+// and task PUTs reuse it) into what the caller can act on; anything else, and
+// every non-client error, passes through unchanged. cid names the object in the
+// stale-version text. forbidden is the lead of the permission text, e.g.
+// "can't edit #5: only its author can"; the server's own message is appended.
+//   - 409 naming an archived PR/repository (Exceptions or message): server text.
+//   - any other 409: the version moved, so "changed since it was read; run again".
+//   - 401/403 with JSON messages: forbidden + ": " + the server messages. A
+//     JSON-less 401 stays the token-rejected text of client.Error.
+func prMapWriteErr(err error, cid, forbidden string) error {
+	var ae *client.Error
+	if !errors.As(err, &ae) {
+		return err
+	}
+	switch ae.Status {
+	case 409:
+		for _, s := range append(append([]string{}, ae.Exceptions...), ae.Messages...) {
+			if strings.Contains(strings.ToLower(s), "archived") {
+				return err
+			}
+		}
+		return fmt.Errorf("comment #%s changed since it was read; run again", cid)
+	case 401, 403:
+		if len(ae.Messages) > 0 {
+			return fmt.Errorf("%s: %s", forbidden, strings.Join(ae.Messages, "; "))
+		}
+	}
+	return err
 }
 
 func prReview(name, status, past string, args []string) error {
