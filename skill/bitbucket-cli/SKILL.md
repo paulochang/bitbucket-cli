@@ -39,6 +39,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs pr comments [R] ID [--all] [--limit N]` | Always fetches every activity, so threads are complete; no `--start`. `--limit N` keeps the oldest N root threads and ends with `(more: N threads, --limit 0)` (stderr under `--json`). Threads, replies indented: `#id author date [path:line] [(old)] [(outdated)] [[resolved]] [TASK OPEN\|RESOLVED]: text`. `(old)` = anchored on the removed side, `(outdated)` = the line has since changed. Bodies are printed in full (can be large: 18KB for a 16-thread PR); pipe through `head` for a first look. `--all` adds approvals and other activity |
 | `bbs pr comment view [R] ID COMMENT_ID` | One comment with its thread context (read-only; `pr comment` without `view` posts). `key: value` lines, a blank line, then the text; the lines are present only when they apply: `id`, `author`, `date`, `version` (0 is real and printed), `root` (the thread's root comment id, replies only), `thread-resolved` (a reply reports its thread's state), `resolver` and `resolved` (roots only, when resolved), `editable` (from `permittedOperations`: only the author can edit), `severity` and `state` (tasks; `state: PENDING` for a draft review comment), `task-resolver` (resolved tasks, with the date). `--json` is the pruned comment plus `root` for a reply; `--raw` is the server's object and skips the root lookup. An unknown id is `comment #ID not found in PR N` (exit 1). Put `view` right after `comment`, before the repo and ids |
 | `bbs pr comment edit [R] ID COMMENT_ID (--body B \| --body-file PATH\|-)` | **Write.** Replaces the text of a comment. Only your own comments can be edited, and not in a resolved thread: both are refused before anything is sent (`can't edit #ID: only its author can`; `thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen`, exit 1). Reads the comment first and sends its `version` (0 is valid). Prints `edited #ID (version N)`; `--json` is the server's response. A concurrent change is `comment #ID changed since it was read; run again`. `--body-file` takes the same input as `pr comment`. Put `edit` right after `comment`, before the repo and ids |
+| `bbs pr thread reopen\|resolve [R] ID ROOT_COMMENT_ID` | **Write.** Reopens or resolves a comment thread by its root comment. Reads the comment first and sends its `version` (0 is valid); resolving does not change `version`. Prints `reopened #ID` / `resolved #ID`; a thread already in that state prints `#ID already open` / `#ID already resolved` and sends nothing (exit 0). `--json` is the server's response. A reply id is a usage error naming the root (`#ID is a reply in thread #ROOT; pass the root id`, exit 2), and so is a task (`#ID is a task; use bbs pr task`). Permission and stale-version errors read like `pr comment edit`'s (`can't resolve thread #ID: ...`, `comment #ID changed since it was read; run again`). Resolving a thread does not complete its tasks |
 | `bbs branch list` / `tag list [R] [--filter T]` | NAME, COMMIT; default branch marked `*`, newest first |
 | `bbs commit list [R] [--branch REF] [--since REF] [--path P] [--no-merges]` | HASH, DATE, AUTHOR, MESSAGE |
 | `bbs commit view [R] HASH` / `commit diff [R] HASH [--path P] [--context N]` | Header (`commit:` 11-char hash, `date:` YYYY-MM-DD, `parents:`, `message:`) and changed files / diff, both against the first parent |
@@ -84,6 +85,11 @@ Reviewing a PR:
 4. `pr comments` (existing discussion and open tasks)
 5. `file cat --at <from-branch> --lines A:B` for surrounding context
 
+Replying to a resolved thread (only when the user asked for the reply): a resolved thread can't be edited, so reopen it, reply, then resolve it again.
+1. `pr thread reopen [R] ID ROOT_COMMENT_ID` (the root id, from `pr comments`)
+2. `pr comment [R] ID --reply COMMENT_ID --body-file -`
+3. `pr thread resolve [R] ID ROOT_COMMENT_ID`
+
 Exploring an unknown repo: `repo view` → `file ls` → `file find` → `search` → `file cat --lines`.
 
 ## Usage log
@@ -92,7 +98,7 @@ Every failed run (exit 1 or 2) is appended as one JSON line to `bbs.log`, next t
 
 ## Write commands: ask first
 
-These change the shared server: `pr create`, `pr comment` (including `pr comment edit`), `pr approve`, `pr unapprove`, `pr needs-work`, `pr merge`, `pr decline`. Run them only when the user explicitly asked for that specific action on that specific PR, and confirm first if in doubt. A request to "review", "look at" or "list" is never authorisation. Never run them as a test.
+These change the shared server: `pr create`, `pr comment` (including `pr comment edit`), `pr thread` (reopen, resolve), `pr approve`, `pr unapprove`, `pr needs-work`, `pr merge`, `pr decline`. Run them only when the user explicitly asked for that specific action on that specific PR, and confirm first if in doubt. A request to "review", "look at" or "list" is never authorisation. Never run them as a test.
 
 Bodies with shell-special characters (backticks, `$`, quotes, `<x>`): pass `pr comment --body-file PATH` or `pr create --description-file PATH` instead of `--body`/`--description`, and use `-` to read stdin, e.g. `bbs pr comment PROJ/repo 9 --body-file - <<'EOF'` with a quoted heredoc, or a file written first when the command runs inside `op run -- sh -c '...'`. The text is sent unchanged except for one trailing newline, which is stripped. Giving both the inline and the file flag, or an empty file, is a usage error (exit 2); an unreadable file is exit 1.
 

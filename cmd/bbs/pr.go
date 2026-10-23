@@ -25,6 +25,7 @@ pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | -
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-)   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved; a stale version is "changed since it was read; run again"   (write)
+pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
 pr decline [PROJ/repo] ID                (write)`, run: prMain})
@@ -35,6 +36,12 @@ func prMain(args []string) error {
 		"list": prList, "view": prView, "diff": prDiff, "changes": prChanges,
 		"comments": prComments, "commits": prCommits,
 		"create": prCreate, "comment": prComment,
+		"thread": func(a []string) error {
+			return dispatch("pr thread", subs{
+				"reopen":  func(a []string) error { return prThreadSet(a, false) },
+				"resolve": func(a []string) error { return prThreadSet(a, true) },
+			}, a)
+		},
 		"approve":    func(a []string) error { return prReview("approve", "APPROVED", "approved", a) },
 		"unapprove":  func(a []string) error { return prReview("unapprove", "UNAPPROVED", "unapproved", a) },
 		"needs-work": func(a []string) error { return prReview("needs-work", "NEEDS_WORK", "needs-work", a) },
@@ -1032,6 +1039,57 @@ func prCommentEdit(args []string) error {
 	}
 	nv, _ := num(out, "version")
 	return prDone(c, "edited #"+cid+" (version "+strconv.FormatFloat(nv, 'f', -1, 64)+")", out)
+}
+
+// prThreadSet reopens (want=false) or resolves (want=true) the thread whose root
+// comment is the last positional. It reads the comment first: a task (its own
+// state, bbs pr task) and a reply (its thread's state sits on the root) are
+// refused, and a thread already in the wanted state is reported without a PUT.
+// The PUT carries the root's version, which resolving does not bump.
+func prThreadSet(args []string, want bool) error {
+	verb, past, state := "reopen", "reopened", "open"
+	if want {
+		verb, past, state = "resolve", "resolved", "resolved"
+	}
+	fs, c := newFlags("pr thread " + verb)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base, _, cid, err := prWhich2(pos)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+		return err
+	}
+	if str(cm, "severity") == "BLOCKER" {
+		return usageError("#" + cid + " is a task; use bbs pr task")
+	}
+	root, err := prCommentRoot(cl, base, cid)
+	if err != nil {
+		return err
+	}
+	if rid := str(root, "id"); rid != "" && rid != cid {
+		return usageError("#" + cid + " is a reply in thread #" + rid + "; pass the root id")
+	}
+	if cur, _ := cm["threadResolved"].(bool); cur == want { // --json: the unchanged comment
+		return prDone(c, "#"+cid+" already "+state, cm)
+	}
+	v, ok := num(cm, "version")
+	if !ok {
+		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its thread safely", cid)
+	}
+	var out map[string]any
+	if err := cl.Put(base+"/comments/"+cid, map[string]any{"version": v, "threadResolved": want}, &out); err != nil {
+		return prMapWriteErr(err, cid, "can't "+verb+" thread #"+cid)
+	}
+	return prDone(c, past+" #"+cid, out)
 }
 
 // prMapWriteErr rewrites the errors of a comment-family PUT (edit now; thread
