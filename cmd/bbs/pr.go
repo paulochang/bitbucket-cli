@@ -20,8 +20,8 @@ pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat]   unified d
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
-pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D] [--reviewer USER]... [--draft]   (write)
-pr comment [PROJ/repo] ID --body B [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
+pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--draft]   (write)
+pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
 pr decline [PROJ/repo] ID                (write)`, run: prMain})
@@ -706,6 +706,7 @@ func prCreate(args []string) error {
 	to := fs.String("to", "", "target branch (default: repo default branch)")
 	title := fs.String("title", "", "title")
 	desc := fs.String("description", "", "description")
+	descFile := fs.String("description-file", "", "read the description from a file (- for stdin)")
 	draft := fs.Bool("draft", false, "create as draft")
 	var reviewers prMulti
 	fs.Var(&reviewers, "reviewer", "reviewer username (repeatable)")
@@ -722,6 +723,11 @@ func prCreate(args []string) error {
 	}
 	if *from == "" || *title == "" {
 		return usageError("pr create needs --from and --title")
+	}
+	// An explicit empty --description is still treated as absent; an empty file is an error.
+	description, err := readBody(*desc, *descFile, "--description", "--description-file", false)
+	if err != nil {
+		return err
 	}
 	cl, err := c.client()
 	if err != nil {
@@ -741,8 +747,8 @@ func prCreate(args []string) error {
 		"fromRef": map[string]any{"id": prBranch(*from), "repository": repo},
 		"toRef":   map[string]any{"id": prBranch(*to), "repository": repo},
 	}
-	if *desc != "" {
-		body["description"] = *desc
+	if description != "" {
+		body["description"] = description
 	}
 	if *draft {
 		body["draft"] = true
@@ -768,6 +774,7 @@ func prCreate(args []string) error {
 func prComment(args []string) error {
 	fs, c := newFlags("pr comment")
 	text := fs.String("body", "", "comment text")
+	textFile := fs.String("body-file", "", "read the comment text from a file (- for stdin)")
 	file := fs.String("file", "", "file path for an inline comment")
 	line := fs.Int("line", 0, "line number for an inline comment")
 	lt := fs.String("line-type", "ADDED", "ADDED|REMOVED|CONTEXT")
@@ -781,13 +788,17 @@ func prComment(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *text == "" {
-		return usageError("pr comment needs --body")
+	if *text == "" && *textFile == "" { // readBody's generic message, with the command name
+		return usageError("pr comment needs --body or --body-file")
+	}
+	comment, err := readBody(*text, *textFile, "--body", "--body-file", true)
+	if err != nil {
+		return err
 	}
 	if (*file == "") != (*line == 0) {
 		return usageError("--file and --line go together")
 	}
-	body := map[string]any{"text": *text}
+	body := map[string]any{"text": comment}
 	if *file != "" {
 		t := strings.ToUpper(*lt)
 		if t != "ADDED" && t != "REMOVED" && t != "CONTEXT" {

@@ -73,6 +73,8 @@ Every failed run (exit 1 or 2) is appended as one JSON line to `bbs.log`, next t
 
 These change the shared server: `pr create`, `pr comment`, `pr approve`, `pr unapprove`, `pr needs-work`, `pr merge`, `pr decline`. Run them only when the user explicitly asked for that specific action on that specific PR, and confirm first if in doubt. A request to "review", "look at" or "list" is never authorisation. Never run them as a test.
 
+Bodies with shell-special characters (backticks, `$`, quotes, `<x>`): pass `pr comment --body-file PATH` or `pr create --description-file PATH` instead of `--body`/`--description`, and use `-` to read stdin, e.g. `bbs pr comment PROJ/repo 9 --body-file - <<'EOF'` with a quoted heredoc, or a file written first when the command runs inside `op run -- sh -c '...'`. The text is sent unchanged except for one trailing newline, which is stripped. Giving both the inline and the file flag, or an empty file, is a usage error (exit 2); an unreadable file is exit 1.
+
 ## Bitbucket Server specifics
 
 - Users are usernames/slugs (`alice.example`); `me` and the review commands look up your slug with `/users?filter=<username>`, so they also work when the slug differs from the username; `bitbucket.system-user` posts automatic comments (e.g. stale-PR notices), which can look contradictory on an open PR.

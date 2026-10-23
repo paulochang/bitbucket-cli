@@ -407,3 +407,40 @@ func parseRemote(raw string) (proj, slug string, ok bool) {
 	}
 	return segs[len(segs)-2], segs[len(segs)-1], true
 }
+
+// readBody resolves a free-text value given inline or through a file flag.
+// File "-" reads stdin. From a file or stdin it strips exactly one trailing
+// "\n" or "\r\n" (the one editors and heredocs add) and nothing else; inline
+// text is returned as given. Giving both, or neither when required, or an
+// empty body from a file are usage errors; a read failure is a plain error.
+func readBody(inline, file, inlineName, fileName string, required bool) (string, error) {
+	switch {
+	case inline != "" && file != "":
+		return "", usageError(inlineName + " and " + fileName + " are mutually exclusive")
+	case inline != "":
+		return inline, nil
+	case file == "":
+		if required {
+			return "", usageError("needs " + inlineName + " or " + fileName)
+		}
+		return "", nil
+	}
+	var b []byte
+	var err error
+	if file == "-" {
+		b, err = io.ReadAll(os.Stdin)
+	} else {
+		b, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", fileName, err)
+	}
+	s := string(b)
+	if strings.HasSuffix(s, "\n") {
+		s = strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")
+	}
+	if s == "" {
+		return "", usageError(fileName + " " + file + " is empty")
+	}
+	return s, nil
+}

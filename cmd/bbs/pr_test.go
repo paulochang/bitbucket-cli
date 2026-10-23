@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -338,5 +340,128 @@ func TestUnknownCommandOneLine(t *testing.T) {
 	err = prMain([]string{"x"})
 	if !errors.As(err, new(unknownError)) || !strings.HasPrefix(err.Error(), `unknown subcommand "x" for pr (approve|`) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// stdinFrom swaps os.Stdin for a pipe that yields s, and restores it on cleanup.
+func stdinFrom(t *testing.T, s string) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(s)
+	w.Close()
+	old := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = old; r.Close() })
+}
+
+func TestReadBody(t *testing.T) {
+	special := "`code` $HOME \"q\" 'q' <x> \\n"
+	dir := t.TempDir()
+	write := func(name, s string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cases := []struct {
+		name         string
+		inline, file string // file is a content string, written to disk; "-" = stdin; "<missing>" = no such file
+		stdin        string
+		required     bool
+		want         string
+		usage, fail  bool // usage = exit 2, fail = exit 1
+	}{
+		{name: "inline unchanged", inline: special + "\n", required: true, want: special + "\n"},
+		{name: "file special chars", file: special, required: true, want: special},
+		{name: "file strips one LF", file: "a\n", required: true, want: "a"},
+		{name: "file strips one CRLF", file: "a\r\n", required: true, want: "a"},
+		{name: "file keeps the second LF", file: "a\n\n", required: true, want: "a\n"},
+		{name: "file keeps the second CRLF", file: "a\r\n\r\n", required: true, want: "a\r\n"},
+		{name: "file keeps a lone CR", file: "a\r", required: true, want: "a\r"},
+		{name: "file keeps spaces", file: "  a  \n", required: true, want: "  a  "},
+		{name: "stdin", file: "-", stdin: special + "\n", required: true, want: special},
+		{name: "both", inline: "a", file: "b", required: true, usage: true},
+		{name: "neither required", required: true, usage: true},
+		{name: "neither optional", want: ""},
+		{name: "empty file", file: "", required: true, usage: true}, // replaced below by an empty file
+		{name: "newline-only file", file: "\n", required: true, usage: true},
+		{name: "empty stdin", file: "-", stdin: "", required: true, usage: true},
+		{name: "missing file", file: "<missing>", required: true, fail: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := tc.file
+			switch {
+			case tc.name == "empty file":
+				file = write("empty", "")
+			case file == "<missing>":
+				file = filepath.Join(dir, "nope")
+			case file == "-":
+				stdinFrom(t, tc.stdin)
+			case file != "":
+				file = write("body", tc.file)
+			}
+			got, err := readBody(tc.inline, file, "--body", "--body-file", tc.required)
+			var ue usageError
+			switch {
+			case tc.usage:
+				if !errors.As(err, &ue) {
+					t.Fatalf("want usage error, got %q, %v", got, err)
+				}
+			case tc.fail:
+				if err == nil || errors.As(err, &ue) {
+					t.Fatalf("want plain error, got %q, %v", got, err)
+				}
+			case err != nil || got != tc.want:
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrBodyFiles(t *testing.T) {
+	reqs, done := prServer(t, map[string]string{
+		"GET /rest/api/1.0/projects/P/repos/r/default-branch": `{"id":"refs/heads/develop"}`,
+		"POST " + prPath:                 `{"id":12}`,
+		"POST " + prPath + "/9/comments": `{"id":345}`,
+	})
+	defer done()
+	special := "see `x` $HOME \"q\" <x>\nsecond line"
+	dir := t.TempDir()
+	f := filepath.Join(dir, "b.md")
+	if err := os.WriteFile(f, []byte(special+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prComment([]string{"P/r", "9", "--body-file", f}); err != nil {
+		t.Fatal(err)
+	}
+	if b := prBody(t, find(*reqs, "POST", prPath+"/9/comments")); b["text"] != special {
+		t.Fatal(b)
+	}
+	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description-file", f}); err != nil {
+		t.Fatal(err)
+	}
+	if b := prBody(t, find(*reqs, "POST", prPath)); b["description"] != special {
+		t.Fatal(b)
+	}
+	// --body-file - reads stdin.
+	stdinFrom(t, "from stdin\n")
+	if err := prComment([]string{"P/r", "9", "--body-file", "-"}); err != nil {
+		t.Fatal(err)
+	}
+	// Usage errors name the flags.
+	err := prComment([]string{"P/r", "9"})
+	if !errors.As(err, new(usageError)) || err.Error() != "pr comment needs --body or --body-file" {
+		t.Fatal(err)
+	}
+	if err := prComment([]string{"P/r", "9", "--body", "a", "--body-file", f}); !errors.As(err, new(usageError)) {
+		t.Fatal(err)
+	}
+	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description", "a", "--description-file", f}); !errors.As(err, new(usageError)) {
+		t.Fatal(err)
 	}
 }

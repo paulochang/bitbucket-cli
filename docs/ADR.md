@@ -97,6 +97,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - Exit code 1 means an API error; 2 means a usage error.
   - `merge` and `decline` fetch the PR's version first. Reviews use `PUT /participants/{slug}`, with the slug looked up as in STACK.
   - Every write prints one confirmation line.
+  - Free-text bodies (`pr comment --body-file`, `pr create --description-file`) go through `readBody`: `-` reads stdin, and exactly one trailing `\n` or `\r\n` is stripped (what editors and heredocs append) and nothing else, so a deliberate second newline survives. Inline values are sent as given. Both flags, neither when required, or an empty file or stdin is a usage error; a read failure is a plain error (exit 1). An empty inline `--description` is still treated as absent.
 - **Usage log:**
   - `main()` works out the exit code and a kind, calls `logRun`, then exits. Kinds: `unknown` (unknown command or subcommand; a bare `bbs` too, checked before the `usageError` test because `errNoCommand` is one), `usage`, `api` (with the HTTP status) and `error`. Failed runs are always logged; `BBS_LOG=all` adds successes and `-h`, `BBS_LOG=off` disables it.
   - Records are JSONL: timestamp, build revision (`debug.ReadBuildInfo`, 11 chars, `+dirty`), kind, exit, status, redacted args, error, cwd, `agent` (`CLAUDECODE` set) and duration. The cwd is kept because it decides the inferred repo.
