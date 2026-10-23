@@ -95,9 +95,7 @@ func dispatch(cmdName string, m subs, args []string) error {
 		return usageError(cmdName + ": missing subcommand (" + strings.Join(names, "|") + ")")
 	}
 	if isHelpArg(args[0]) {
-		if c, ok := registry[cmdName]; ok {
-			fmt.Print(groupUsage(c))
-		}
+		fmt.Print(nestedUsage(cmdName))
 		return nil
 	}
 	f, ok := m[args[0]]
@@ -105,6 +103,26 @@ func dispatch(cmdName string, m subs, args []string) error {
 		return unknownError(fmt.Sprintf("unknown subcommand %q for %s (%s)", args[0], cmdName, strings.Join(names, "|")))
 	}
 	return f(args[1:])
+}
+
+// nestedUsage returns the usage lines for a command group ("pr") or a nested
+// group ("pr thread": the lines of registry["pr"] that start with those words).
+func nestedUsage(name string) string {
+	words := strings.Fields(name)
+	c, ok := registry[words[0]]
+	if !ok {
+		return ""
+	}
+	if len(words) == 1 {
+		return groupUsage(c)
+	}
+	var b strings.Builder
+	for _, l := range strings.Split(c.usage, "\n") {
+		if w := strings.Fields(l); len(w) > 0 && w[0] == words[0] && usageWordsMatch(w, words) {
+			b.WriteString(l + "\n")
+		}
+	}
+	return b.String()
 }
 
 // paging holds the --limit/--start flag values.
@@ -262,6 +280,13 @@ func str(m map[string]any, path ...string) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// num returns the number at key and whether it is present. Presence, never
+// non-zero: a comment's version is often 0 and must still be sent.
+func num(m map[string]any, key string) (float64, bool) {
+	f, ok := m[key].(float64)
+	return f, ok
 }
 
 // decode unmarshals a RawMessage into a generic object.

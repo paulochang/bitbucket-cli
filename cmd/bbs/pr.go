@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/url"
@@ -22,6 +23,7 @@ pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; 
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--draft]   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
+pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
 pr decline [PROJ/repo] ID                (write)`, run: prMain})
@@ -60,6 +62,22 @@ func prWhich(pos []string) (base, id string, err error) {
 		return "", "", usageError("invalid PR ID " + rest[0])
 	}
 	return repo{proj, slug}.base() + "/pull-requests/" + id, id, nil
+}
+
+// prWhich2 parses repo, PR id and comment id from positionals.
+func prWhich2(pos []string) (base, id, cid string, err error) {
+	proj, slug, rest, err := repoArgN(pos, 2)
+	if err != nil {
+		return "", "", "", err
+	}
+	id, cid = strings.TrimPrefix(rest[0], "#"), strings.TrimPrefix(rest[1], "#")
+	if n, e := strconv.Atoi(id); e != nil || n <= 0 {
+		return "", "", "", usageError("invalid PR ID " + rest[0])
+	}
+	if n, e := strconv.Atoi(cid); e != nil || n <= 0 {
+		return "", "", "", usageError("invalid comment ID " + rest[1])
+	}
+	return repo{proj, slug}.base() + "/pull-requests/" + id, id, cid, nil
 }
 
 // allFlags is pageFlags for commands that list everything by default: the
@@ -517,23 +535,14 @@ func prComments(args []string) error {
 		return err
 	}
 	acts := make([]map[string]any, len(vals))
-	nested := map[string]bool{}
-	rootOf := map[string]string{}          // reply id -> root comment id
-	anchors := map[string]map[string]any{} // from any activity of the comment (edits may omit it)
 	for i, v := range vals {
 		acts[i] = decode(v)
-		var walk func(cm map[string]any, root string)
-		walk = func(cm map[string]any, root string) {
-			for _, r := range prSlice(cm, "comments") {
-				nested[str(r, "id")] = true
-				rootOf[str(r, "id")] = root
-				walk(r, root)
-			}
-		}
-		top := prMap(acts[i], "comment")
-		walk(top, str(top, "id"))
-		if an := prMap(acts[i], "commentAnchor"); an != nil {
-			if id := str(top, "id"); id != "" && anchors[id] == nil {
+	}
+	nested, rootOf := prThreadIndex(acts)
+	anchors := map[string]map[string]any{} // from any activity of the comment (edits may omit it)
+	for _, a := range acts {
+		if an := prMap(a, "commentAnchor"); an != nil {
+			if id := str(prMap(a, "comment"), "id"); id != "" && anchors[id] == nil {
 				anchors[id] = an
 			}
 		}
@@ -610,6 +619,26 @@ func prComments(args []string) error {
 		fmt.Printf("(more: %d threads, --limit 0)\n", hidden)
 	}
 	return nil
+}
+
+// prThreadIndex indexes the comment threads of a list of activities: nested
+// holds the ids of all replies, rootOf maps each reply id to its root comment id.
+func prThreadIndex(acts []map[string]any) (nested map[string]bool, rootOf map[string]string) {
+	nested = map[string]bool{}
+	rootOf = map[string]string{}
+	var walk func(cm map[string]any, root string)
+	walk = func(cm map[string]any, root string) {
+		for _, r := range prSlice(cm, "comments") {
+			nested[str(r, "id")] = true
+			rootOf[str(r, "id")] = root
+			walk(r, root)
+		}
+	}
+	for _, a := range acts {
+		top := prMap(a, "comment")
+		walk(top, str(top, "id"))
+	}
+	return nested, rootOf
 }
 
 func prActivityLine(a map[string]any) string {
@@ -772,6 +801,10 @@ func prCreate(args []string) error {
 }
 
 func prComment(args []string) error {
+	// `pr comment view ...` is a subcommand; a PR id can never be that word.
+	if len(args) > 0 && args[0] == "view" {
+		return prCommentView(args[1:])
+	}
 	fs, c := newFlags("pr comment")
 	text := fs.String("body", "", "comment text")
 	textFile := fs.String("body-file", "", "read the comment text from a file (- for stdin)")
@@ -783,6 +816,9 @@ func prComment(args []string) error {
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if inList(pos, "view") {
+		return usageError(`"view" is a subcommand and goes first: bbs pr comment view [PROJ/repo] ID COMMENT_ID`)
 	}
 	base, _, err := prWhich(pos)
 	if err != nil {
@@ -825,6 +861,122 @@ func prComment(args []string) error {
 		return err
 	}
 	return prDone(c, "commented #"+str(out, "id"), out)
+}
+
+// prCommentRoot returns the root comment of the thread holding comment cid (the
+// comment itself when it is a root), as the full thread object. The single-comment
+// GET carries no parent, so it asks for the activities starting at cid: the server
+// starts that page at the thread's root activity (one request). If the page does
+// not hold cid (server behaviour changed), it walks all activities as pr comments does.
+func prCommentRoot(cl *client.Client, base, cid string) (map[string]any, error) {
+	missing := fmt.Errorf("comment #%s not found in PR %s", cid, base[strings.LastIndex(base, "/")+1:])
+	var page map[string]any
+	q := url.Values{"fromType": {"COMMENT"}, "fromId": {cid}, "limit": {"1"}}
+	err := cl.Get(base+"/activities", q, &page)
+	var ae *client.Error
+	if errors.As(err, &ae) && ae.Status == 404 { // Error.Path has no query, so map it here
+		return nil, missing
+	}
+	if err != nil {
+		return nil, err
+	}
+	if vals := prSlice(page, "values"); len(vals) > 0 {
+		if top := prMap(vals[0], "comment"); top != nil {
+			_, rootOf := prThreadIndex([]map[string]any{{"comment": top}})
+			if _, reply := rootOf[cid]; reply || str(top, "id") == cid {
+				return top, nil
+			}
+		}
+	}
+	vals, _, err := cl.GetPaged(base+"/activities", nil, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	acts := make([]map[string]any, len(vals))
+	for i, v := range vals {
+		acts[i] = decode(v)
+	}
+	_, rootOf := prThreadIndex(acts)
+	rid, reply := rootOf[cid]
+	if !reply {
+		rid = cid
+	}
+	for _, a := range acts { // newest first: the first sighting is the latest state
+		if cm := prMap(a, "comment"); cm != nil && str(cm, "id") == rid {
+			return cm, nil
+		}
+	}
+	return nil, missing
+}
+
+// prCommentView prints one comment with its thread context.
+func prCommentView(args []string) error {
+	fs, c := newFlags("pr comment view")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base, _, cid, err := prWhich2(pos)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+		return err
+	}
+	if c.raw { // --raw is the server's object: skip the root lookup
+		return c.printJSON(cm)
+	}
+	root, err := prCommentRoot(cl, base, cid)
+	if err != nil {
+		return err
+	}
+	rid := str(root, "id")
+	isReply := rid != "" && rid != cid
+	if c.json {
+		if isReply {
+			cm["root"] = root["id"]
+		}
+		return c.printJSON(cm)
+	}
+	flagStr := func(m map[string]any, key string) string {
+		if b, ok := m[key].(bool); ok {
+			return strconv.FormatBool(b)
+		}
+		return ""
+	}
+	pairs := []string{"id", str(cm, "id"), "author", str(cm, "author", "name"), "date", day(prMillis(cm, "createdDate")),
+		"version", str(cm, "version")}
+	if isReply {
+		pairs = append(pairs, "root", rid)
+	}
+	pairs = append(pairs, "thread-resolved", flagStr(cm, "threadResolved"))
+	if !isReply { // the resolver is recorded on the root only
+		pairs = append(pairs, "resolver", str(root, "threadResolver", "name"), "resolved", day(prMillis(root, "threadResolvedDate")))
+	}
+	pairs = append(pairs, "editable", flagStr(prMap(cm, "permittedOperations"), "editable"))
+	switch st := str(cm, "state"); {
+	case str(cm, "severity") == "BLOCKER":
+		if st == "" {
+			st = "OPEN"
+		}
+		pairs = append(pairs, "severity", "BLOCKER", "state", st)
+		if r := str(cm, "resolver", "name"); r != "" {
+			pairs = append(pairs, "task-resolver", strings.TrimSpace(r+" "+day(prMillis(cm, "resolvedDate"))))
+		}
+	case st == "PENDING": // draft review comment
+		pairs = append(pairs, "state", st)
+	}
+	kv(pairs...)
+	if t := strings.TrimSpace(strings.ReplaceAll(str2(cm, "text"), "\r\n", "\n")); t != "" {
+		fmt.Println()
+		fmt.Println(t)
+	}
+	return nil
 }
 
 func prReview(name, status, past string, args []string) error {

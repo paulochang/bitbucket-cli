@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -129,18 +130,28 @@ func groupUsage(c cmd) string {
 	return b.String()
 }
 
+// nestedSub matches a lowercase word like "view" or "resolve|reopen" in a usage
+// line's third position: a nested subcommand, as opposed to "[PROJ/repo]" or "ID".
+var nestedSub = regexp.MustCompile(`^[a-z][a-z|-]*$`)
+
 // flagUsage prints a subcommand's usage line and its own flags (not Go's raw
-// format) to stdout; set as fs.Usage so -h exits 0 with a compact message.
+// format) to stdout; set as fs.Usage so -h exits 0 with a compact message. The
+// flag set name is matched word by word against the registry's usage lines:
+// "pr diff", "pr comment view" (a "|" in a line's word lists alternatives).
+// A two-word name skips lines whose third word is a nested subcommand, so
+// "pr comment" finds the plain `pr comment ...` line, not `pr comment view ...`.
 func flagUsage(fs *flag.FlagSet) {
-	name := fs.Name()
-	first, sub, _ := strings.Cut(name, " ")
-	if c, ok := registry[first]; ok {
+	name := strings.Fields(fs.Name())
+	if c, ok := registry[name[0]]; ok {
 		for _, l := range strings.Split(c.usage, "\n") {
 			w := strings.Fields(l)
-			if len(w) == 0 || w[0] != first {
+			if len(w) == 0 || w[0] != name[0] {
 				continue
 			}
-			if sub == "" || (len(w) > 1 && inList(strings.Split(w[1], "|"), sub)) {
+			if len(name) == 2 && len(w) > 2 && nestedSub.MatchString(w[2]) {
+				continue
+			}
+			if usageWordsMatch(w, name) {
 				fmt.Println(l)
 				break
 			}
@@ -158,6 +169,20 @@ func flagUsage(fs *flag.FlagSet) {
 		fmt.Printf("  --%s  %s%s\n", f.Name, f.Usage, d)
 	})
 	fmt.Println("  (also --json --raw --insecure --ca-file)")
+}
+
+// usageWordsMatch reports whether the line's words start with name's words,
+// where each line word may list alternatives ("view|edit").
+func usageWordsMatch(w, name []string) bool {
+	if len(w) < len(name) {
+		return false
+	}
+	for i, n := range name {
+		if i > 0 && !inList(strings.Split(w[i], "|"), n) {
+			return false
+		}
+	}
+	return true
 }
 
 func inList(xs []string, x string) bool {

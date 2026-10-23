@@ -37,6 +37,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list (renames `MOVE new (from old)`) / commits (same columns as `commit list`, first message line only). Unlike other lists, both default to all rows (`--limit 0`) |
 | `bbs pr diff [R] ID [--stat] [--path P] [--context N]` | `--stat` = per-file `+a -d` plus totals (cheap: fetched with 0 context lines); else unified diff with `a/ b/` paths and 3 context lines (`--context 10` was the server's default: 296KB vs 343KB on a 38-file PR). `--path` takes the full repo-relative path (copy it from `--stat`/`pr changes`) and downloads only that file. `--json` is the lean diff JSON and `--raw` the server's JSON diff (as `commit diff`); `--stat --json` gives `[{path,added,deleted}]` |
 | `bbs pr comments [R] ID [--all] [--limit N]` | Always fetches every activity, so threads are complete; no `--start`. `--limit N` keeps the oldest N root threads and ends with `(more: N threads, --limit 0)` (stderr under `--json`). Threads, replies indented: `#id author date [path:line] [(old)] [(outdated)] [[resolved]] [TASK OPEN\|RESOLVED]: text`. `(old)` = anchored on the removed side, `(outdated)` = the line has since changed. Bodies are printed in full (can be large: 18KB for a 16-thread PR); pipe through `head` for a first look. `--all` adds approvals and other activity |
+| `bbs pr comment view [R] ID COMMENT_ID` | One comment with its thread context (read-only; `pr comment` without `view` posts). `key: value` lines, a blank line, then the text; the lines are present only when they apply: `id`, `author`, `date`, `version` (0 is real and printed), `root` (the thread's root comment id, replies only), `thread-resolved` (a reply reports its thread's state), `resolver` and `resolved` (roots only, when resolved), `editable` (from `permittedOperations`: only the author can edit), `severity` and `state` (tasks; `state: PENDING` for a draft review comment), `task-resolver` (resolved tasks, with the date). `--json` is the pruned comment plus `root` for a reply; `--raw` is the server's object and skips the root lookup. An unknown id is `comment #ID not found in PR N` (exit 1). Put `view` right after `comment`, before the repo and ids |
 | `bbs branch list` / `tag list [R] [--filter T]` | NAME, COMMIT; default branch marked `*`, newest first |
 | `bbs commit list [R] [--branch REF] [--since REF] [--path P] [--no-merges]` | HASH, DATE, AUTHOR, MESSAGE |
 | `bbs commit view [R] HASH` / `commit diff [R] HASH [--path P] [--context N]` | Header (`commit:` 11-char hash, `date:` YYYY-MM-DD, `parents:`, `message:`) and changed files / diff, both against the first parent |
@@ -51,6 +52,25 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 ## Output conventions
 
 Default output is token-lean TSV with one header line, `key: value` lines, and dates as `YYYY-MM-DD`. The PR REVIEW column reads `1/3ok,1nw` = approved/total reviewers plus needs-work count. Lists take `--limit N` (default 25, `0` = all; `pr changes`/`pr commits` default to all, `file find` to 200, `file ls -r` to 1000) and `--start N`; when truncated the last line is `(more: --start N)`. The server's `nextPageStart` can skip numbers, so pass it through as-is. With `--json`/`--raw` the more-hint goes to stderr, for every list including `file find`, `file ls`, `commit view`, `compare` and `search`. An empty list is `[]` under `--json`, as under `--raw`. A positional that starts with `-` goes after `--` (`bbs search -- -foo -bar`).
+
+Measured `pr comment view ACME/acme-site 4711 77002` (a resolved task that is a reply in a resolved thread; a root omits `root:` and, when resolved, adds `resolver:` and `resolved:`):
+
+```
+id: 77002
+author: alice.example
+date: 2026-10-09
+version: 1
+root: 77001
+thread-resolved: true
+editable: true
+severity: BLOCKER
+state: RESOLVED
+task-resolver: alice.example 2026-10-12
+
+check
+```
+
+An unknown id gives `error: bitbucket: HTTP 404: comment #ID not found in PR N` (exit 1).
 
 Prefer the default text. Measured (text / `--json` / `--raw`): `pr list --limit 10` 1.2KB / 24KB / 44KB; `pr view` 0.4KB / 1.6KB / 3.5KB; `pr comments` on a 16-thread PR 18KB / 131KB / 146KB. `--json` is pruned (no self links or avatars), `--raw` is the server's own data (for lists, the server's values re-encoded as one array; for diffs, the body unchanged; `file cat`, `pr diff --stat` and `compare --stat` have no server JSON, so `--raw` equals `--json` there); use them only for exact fields. Diff `--json` is a lean `{"diffs":[{source,destination,hunks:[{...,segments:[{type,lines:["text"]}]}]}]}`: paths and lines are plain strings, and `binary`/`truncated` appear only when true (315KB vs 1.8MB raw on a 38-file PR). All commands also accept `--insecure` and `--ca-file`.
 

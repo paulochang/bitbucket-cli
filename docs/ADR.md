@@ -25,9 +25,11 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`. `parse` allows flags and positionals in any order, ends flag parsing at `--`, and turns every flag error except `-h` into a usage error. `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`; `allFlags` (pr changes/commits) registers the same flags with default 0, so `-h` shows the real default.
   - `emitList`, `printTSV`, `moreHint` and `moreHintErr` (the stderr hint for `--json`/`--raw`) handle list output, and `prune` builds the `--json` output. `kv`, `str`, `decode` and `day` are small formatting helpers.
   - `repoArg` and `repoArgN` resolve the `PROJ/repo` argument (see PATTERNS).
+  - `dispatch` also serves nested groups: a `cmdName` such as `"pr thread"` prints the lines of `registry["pr"]` that start with those words. `flagUsage` matches the flag set name word by word (`"pr comment view"` finds the `pr comment view|edit ...` line); a two-word name skips lines whose third word is a nested subcommand, so `"pr comment"` still finds the plain `pr comment ...` line. `num(m, key)` returns a number and whether it is present, because a comment's version can be 0.
 - **Command files:**
   - `core.go`: me, serverinfo, project, repo
-  - `pr.go`: list, view, diff, changes, comments, commits, plus the write commands
+  - `pr.go`: list, view, diff, changes, comments, commits, comment view, plus the write commands
+  - `pr.go` thread helpers: `prThreadIndex` (the `nested`/`rootOf` walk shared by `pr comments` and the root lookup) and `prCommentRoot(cl, base, cid)`, which returns a comment's root thread object with one `activities?fromType=COMMENT&fromId=<cid>&limit=1` request (plain `Get`, not `GetPaged`, which would force paging), checks that the first activity's comment is `cid` or holds it in its replies, and otherwise falls back to the full activity walk. A 404 on the lookup, or an id absent after the walk, is `comment #ID not found in PR N`.
   - `code.go`: branch, tag, build
   - `commit.go`: commit, compare, and the JSON-to-unified-diff renderer
   - `file.go`: cat, ls, find
@@ -84,6 +86,11 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - Anchors come from each activity's `commentAnchor`, collected across all of a comment's activities.
   - Replies nest under `comments[]` and are deduplicated by id.
   - Markers: `(old)` for the old side of the diff, `(outdated)`, `[resolved]`, and `TASK OPEN` / `TASK RESOLVED` for BLOCKER severity.
+  - `pr comment view` is `GET .../comments/{id}` plus `prCommentRoot`. The single GET has no `parent` key (live, 8.19.29): its keys are `author comments createdDate id permittedOperations properties severity state text threadResolved updatedDate version`, and a resolved root adds `threadResolvedDate` and `threadResolver`. `RestComment` documents `parent` and `reply`, but the server returns neither, and no query parameter asks for them.
+  - `fromId` on `activities` starts the page at the activity of the thread's root, for a reply too (including replies two levels deep). Replies have no activity of their own. An unknown id is an HTML 404.
+  - A reply reports its thread's `threadResolved`, so a failed reply needs one GET of the target, with no root lookup. Only a root carries `threadResolver`/`threadResolvedDate`.
+  - `version` can be 0 (replies often are). It is printed, and `--json` keeps it, because `prune` drops only nulls and empty strings, arrays and objects, never 0 or false.
+  - `permittedOperations` is `{editable, transitionable, deletable}`: `editable` is true only for the author, so `edit` can refuse before the PUT.
 - **Search:**
   - The flags map to the `project:`, `repo:PROJ/slug` and `ext:` query modifiers.
   - Only lines containing `<em>` hits are printed, at most 5 per file. Tags are stripped before entities are decoded.

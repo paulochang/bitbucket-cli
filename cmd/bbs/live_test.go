@@ -74,12 +74,6 @@ func requireLive(t *testing.T) {
 	}
 }
 
-// Write subcommands that must never be invoked by this suite.
-var liveDenied = map[string]bool{
-	"create": true, "comment": true, "approve": true, "unapprove": true,
-	"needs-work": true, "merge": true, "decline": true,
-}
-
 func liveRedact(s string) string {
 	if tok := os.Getenv("BITBUCKET_TOKEN"); tok != "" {
 		s = strings.ReplaceAll(s, tok, "***")
@@ -95,10 +89,8 @@ type liveRes struct {
 // bbsIn runs the built binary in dir ("" = neutral non-git dir).
 func bbsIn(t *testing.T, dir string, args ...string) liveRes {
 	t.Helper()
-	for _, a := range args {
-		if liveDenied[a] {
-			t.Fatalf("live suite is read-only: refusing to run %q", args)
-		}
+	if liveRefused(args) {
+		t.Fatalf("live suite is read-only: refusing to run %q", args)
 	}
 	if dir == "" {
 		dir = liveNeutral
@@ -620,6 +612,54 @@ func TestLivePullRequests(t *testing.T) {
 			t.Error("no indented reply found")
 		}
 	})
+}
+
+func TestLivePrCommentView(t *testing.T) {
+	requireLive(t)
+	f := liveFix()
+	var acts []struct {
+		Comment struct {
+			ID       int `json:"id"`
+			Comments []struct {
+				ID int `json:"id"`
+			} `json:"comments"`
+		} `json:"comment"`
+	}
+	if err := json.Unmarshal([]byte(ok(t, "pr", "comments", f.cmtRepo, f.cmtPR, "--json")), &acts); err != nil {
+		t.Fatal(err)
+	}
+	rootID, replyID := 0, 0
+	for _, a := range acts {
+		if a.Comment.ID == 0 {
+			continue
+		}
+		if rootID == 0 {
+			rootID = a.Comment.ID
+		}
+		if replyID == 0 && len(a.Comment.Comments) > 0 {
+			rootID, replyID = a.Comment.ID, a.Comment.Comments[0].ID
+		}
+	}
+	if rootID == 0 {
+		t.Skip("no comments on the fixture PR")
+	}
+	view := func(id int) string {
+		return ok(t, "pr", "comment", "view", f.cmtRepo, f.cmtPR, fmt.Sprint(id))
+	}
+	out := view(rootID)
+	for _, want := range []string{"id: " + fmt.Sprint(rootID) + "\n", "author: ", "version: ", "thread-resolved: ", "editable: "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("root view lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "root: ") {
+		t.Errorf("a root has no root line:\n%s", out)
+	}
+	if replyID != 0 {
+		if out := view(replyID); !strings.Contains(out, "\nroot: "+fmt.Sprint(rootID)+"\n") {
+			t.Errorf("reply %d should name root %d:\n%s", replyID, rootID, out)
+		}
+	}
 }
 
 func TestLiveRepoInference(t *testing.T) {

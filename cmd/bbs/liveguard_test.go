@@ -1,0 +1,44 @@
+package main
+
+import "testing"
+
+// Write subcommands that must never be invoked by the live suite. This file has
+// no build tag so TestLiveRefused runs in the normal suite.
+var liveDenied = map[string]bool{
+	"create": true, "comment": true, "approve": true, "unapprove": true,
+	"needs-work": true, "merge": true, "decline": true,
+}
+
+// liveRefused reports whether the live suite must refuse to run args: any token
+// that is a denied write subcommand, except the read-only `pr comment view`.
+func liveRefused(args []string) bool {
+	if len(args) >= 3 && args[0] == "pr" && args[1] == "comment" && args[2] == "view" {
+		args = args[3:]
+	}
+	for _, a := range args {
+		if liveDenied[a] {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLiveRefused(t *testing.T) {
+	for _, c := range []struct {
+		args    []string
+		refused bool
+	}{
+		{[]string{"pr", "comment", "view", "P/r", "9", "5"}, false},
+		{[]string{"pr", "comment", "view", "P/r", "9", "5", "--json"}, false},
+		{[]string{"pr", "comments", "P/r", "9"}, false},
+		{[]string{"pr", "comment", "P/r", "9", "--body", "x"}, true},
+		{[]string{"pr", "comment"}, true},
+		{[]string{"pr", "comment", "edit", "P/r", "9", "5"}, true},
+		{[]string{"pr", "merge", "P/r", "9"}, true},
+		{[]string{"pr", "comment", "view", "comment"}, true},
+	} {
+		if got := liveRefused(c.args); got != c.refused {
+			t.Errorf("%v: refused=%v, want %v", c.args, got, c.refused)
+		}
+	}
+}
