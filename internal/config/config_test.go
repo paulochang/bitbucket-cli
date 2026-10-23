@@ -47,3 +47,19 @@ func TestLogPathNoHome(t *testing.T) {
 		t.Errorf("no home dir: %q, want logging off", got)
 	}
 }
+
+func TestTokenFrom(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(p, []byte(`{"url":"http://file/","token":"ft","TokenFrom":"x"}`), 0o600)
+	t.Setenv("BITBUCKET_CONFIG", p)
+	t.Setenv("BITBUCKET_URL", "")
+	t.Setenv("BITBUCKET_TOKEN", "")
+	c, err := Load()
+	if err != nil || c.TokenFrom != p {
+		t.Fatalf("file: %+v %v", c, err)
+	}
+	t.Setenv("BITBUCKET_TOKEN", "et")
+	if c, err = Load(); err != nil || c.TokenFrom != "BITBUCKET_TOKEN" {
+		t.Fatalf("env: %+v %v", c, err)
+	}
+}

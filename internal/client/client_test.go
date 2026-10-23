@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,5 +213,82 @@ func TestNotFoundHTMLAndPlainAccept(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: got %v want %q", path, err, want)
 		}
+	}
+}
+
+// statusServer answers every request with one fixed status and body.
+func statusServer(status int, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+}
+
+func TestError401Hint(t *testing.T) {
+	const rejected = "bitbucket: HTTP 401: token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens"
+	for name, body := range map[string]string{
+		"html":  "<html><head><title>Unauthorized</title></head><body>Sign in</body></html>",
+		"empty": "",
+	} {
+		srv := statusServer(401, body)
+		c := newClient(t, srv.URL)
+		c.base = srv.URL
+		if err := c.Get("/x", nil, nil); err == nil || err.Error() != rejected {
+			t.Errorf("%s: %v", name, err)
+		}
+		srv.Close()
+	}
+	// A JSON 401 is a permission error: the server's text stays.
+	srv := statusServer(401, `{"errors":[{"message":"You are not permitted to edit this comment.","exceptionName":"com.atlassian.bitbucket.AuthorisationException"}]}`)
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	c.base = srv.URL
+	err := c.Get("/x", nil, nil)
+	if err == nil || err.Error() != "bitbucket: HTTP 401: You are not permitted to edit this comment." {
+		t.Fatal(err)
+	}
+	var e *Error
+	if !errors.As(err, &e) || len(e.Exceptions) != 1 || e.Exceptions[0] != "com.atlassian.bitbucket.AuthorisationException" {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestErrorHTMLStatusLine(t *testing.T) {
+	page := `<!DOCTYPE html><html><head><title>400 Unknown Reason</title></head><body><h2>HTTP ERROR 400 Unknown Reason</h2>` +
+		`<table><tr><th>URI:</th><td>/git/rest/api/1.0/x</td></tr><tr><th>STATUS:</th><td>400</td></tr></table></body></html>`
+	srv := statusServer(400, page)
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	c.base = srv.URL
+	if err := c.Get("/x", nil, nil); err == nil || err.Error() != "bitbucket: HTTP 400: Bad Request" {
+		t.Fatal(err)
+	}
+}
+
+func TestErrorCommentNotFound(t *testing.T) {
+	srv := statusServer(404, "<html><body>404 Not Found</body></html>")
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	c.base = srv.URL
+	err := c.Get("/rest/api/1.0/projects/ACME/repos/acme-site/pull-requests/4711/comments/9", nil, nil)
+	if err == nil || err.Error() != "bitbucket: HTTP 404: comment #9 not found in PR 4711" {
+		t.Fatal(err)
+	}
+	err = c.Get("/rest/api/1.0/projects/ACME/repos/acme-site/pull-requests/4711", nil, nil)
+	if err == nil || err.Error() != "bitbucket: HTTP 404: PR 4711 not found in ACME/acme-site" {
+		t.Fatal(err)
+	}
+}
+
+func TestUsernameAnonymous(t *testing.T) {
+	srv := statusServer(200, `{"version":"8.19.29"}`) // no X-AUSERNAME: the token was ignored
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	c.base = srv.URL
+	c.TokenFrom = "BITBUCKET_TOKEN"
+	_, err := c.Username()
+	want := "bitbucket: the request was treated as anonymous: the token from BITBUCKET_TOKEN was sent but not accepted (expired or revoked?)"
+	if err == nil || err.Error() != want {
+		t.Fatal(err)
 	}
 }

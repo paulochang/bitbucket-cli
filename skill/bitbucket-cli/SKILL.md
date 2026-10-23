@@ -28,7 +28,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 
 | Command | Purpose |
 |---|---|
-| `bbs me` / `bbs serverinfo` | Auth and connectivity check |
+| `bbs me` / `bbs serverinfo` | `me` is the auth check (an expired or revoked token reports `treated as anonymous`); `serverinfo` also works anonymously, so it only proves connectivity |
 | `bbs project list [--filter T]` / `bbs repo list [--project P] [--filter T]` | Discovery (many repos: filter) |
 | `bbs repo view [R]` | Default branch, clone URLs, flags |
 | `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column) |
@@ -76,7 +76,7 @@ These change the shared server: `pr create`, `pr comment`, `pr approve`, `pr una
 ## Bitbucket Server specifics
 
 - Users are usernames/slugs (`alice.example`); `me` and the review commands look up your slug with `/users?filter=<username>`, so they also work when the slug differs from the username; `bitbucket.system-user` posts automatic comments (e.g. stale-PR notices), which can look contradictory on an open PR.
-- Errors print as `error: bitbucket: HTTP <code>: msg`; exit 1 for API errors, 2 for usage errors. Usage errors, bad flag values included, are one `error: ...` line; `bbs pr` without a subcommand lists the subcommands in that line. Missing objects read `PR 99999 not found in PROJ/repo` or `not found: PROJ/repo`.
+- Errors print as `error: bitbucket: HTTP <code>: msg`; exit 1 for API errors, 2 for usage errors. Usage errors, bad flag values included, are one `error: ...` line; `bbs pr` without a subcommand lists the subcommands in that line. A 401 with no server message reads `token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens` (a token's expiry is fixed at creation and can't be checked ahead); a 401 with a server message is a permission error and keeps its text; Bitbucket's `400 Unknown Reason` HTML pages read `HTTP 400: Bad Request`. Missing objects read `comment #9 not found in PR N`, `PR 99999 not found in PROJ/repo` or `not found: PROJ/repo`.
 - Help for one group or subcommand only: `bbs help pr`, `bbs pr -h`, `bbs pr diff -h`. Cheaper than the full `bbs --help`.
 - `pr view` has no comment/task counts (the single-PR endpoint doesn't return them); use `pr comments`.
 

@@ -28,6 +28,7 @@ const API = "/rest/api/1.0"
 type Client struct {
 	URL       string // configured URL (may lack the context path)
 	Token     string
+	TokenFrom string // where Token came from, for error messages
 	CachePath string // where the detected base is cached ("" disables)
 	HTTP      *http.Client
 
@@ -39,17 +40,23 @@ type Client struct {
 type Error struct {
 	Status   int
 	Messages []string
-	Raw      string
-	Path     string // request path (for "not found" context)
+	// Exceptions holds each errors[].exceptionName, so callers can tell error kinds apart.
+	Exceptions []string
+	Raw        string
+	Path       string // request path (for "not found" context)
 }
 
 var (
-	prPathRe   = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)/pull-requests/(\d+)`)
-	repoPathRe = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)`)
+	prCommentPathRe = regexp.MustCompile(`/pull-requests/(\d+)/(?:comments|blocker-comments)/(\d+)`)
+	prPathRe        = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)/pull-requests/(\d+)`)
+	repoPathRe      = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)`)
 )
 
 // notFound describes what a bare (non-JSON) 404 was about, from the request path.
 func notFound(path string) string {
+	if m := prCommentPathRe.FindStringSubmatch(path); m != nil {
+		return fmt.Sprintf("comment #%s not found in PR %s", m[2], m[1])
+	}
 	if m := prPathRe.FindStringSubmatch(path); m != nil {
 		return fmt.Sprintf("PR %s not found in %s/%s", m[3], m[1], m[2])
 	}
@@ -67,17 +74,20 @@ func (e *Error) Error() string {
 	if len(parts) == 0 && e.Status == 404 && e.Path != "" && strings.Contains(e.Raw, "<") {
 		return "bitbucket: HTTP 404: " + notFound(e.Path)
 	}
+	if len(parts) == 0 && e.Status == 401 {
+		return "bitbucket: HTTP 401: token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens"
+	}
 	if len(parts) == 0 {
 		msg := strings.Join(strings.Fields(htmlTag.ReplaceAllString(e.Raw, " ")), " ")
+		if strings.Contains(e.Raw, "<") && strings.HasPrefix(msg, strconv.Itoa(e.Status)+" ") {
+			msg = http.StatusText(e.Status) // Bitbucket's "400 Unknown Reason ..." pages
+		}
 		if len(msg) > 200 {
 			cut := 200
 			for cut > 0 && !utf8.RuneStart(msg[cut]) {
 				cut-- // don't split a multi-byte character
 			}
 			msg = msg[:cut] + "..."
-		}
-		if msg == "" && e.Status == 401 {
-			msg = "unauthorized (check token)"
 		}
 		parts = []string{msg}
 	}
@@ -109,6 +119,7 @@ func New(cfg *config.Config) (*Client, error) {
 	return &Client{
 		URL:       strings.TrimRight(cfg.URL, "/"),
 		Token:     cfg.Token,
+		TokenFrom: cfg.TokenFrom,
 		CachePath: config.CachePath(),
 		HTTP: &http.Client{
 			Timeout:   60 * time.Second,
@@ -213,7 +224,9 @@ func (c *Client) Username() (string, error) {
 		}
 	}
 	if c.username == "" {
-		return "", fmt.Errorf("bitbucket: server did not report X-AUSERNAME")
+		// application-properties is open to anonymous callers, so a 200 without
+		// X-AUSERNAME means the server ignored the token.
+		return "", fmt.Errorf("bitbucket: the request was treated as anonymous: the token from %s was sent but not accepted (expired or revoked?)", c.TokenFrom)
 	}
 	return c.username, nil
 }
@@ -265,13 +278,17 @@ func parseError(status int, data []byte) error {
 	e := &Error{Status: status, Raw: string(data)}
 	var p struct {
 		Errors []struct {
-			Message string `json:"message"`
+			Message       string `json:"message"`
+			ExceptionName string `json:"exceptionName"`
 		} `json:"errors"`
 	}
 	if json.Unmarshal(data, &p) == nil {
 		for _, x := range p.Errors {
 			if x.Message != "" {
 				e.Messages = append(e.Messages, x.Message)
+			}
+			if x.ExceptionName != "" {
+				e.Exceptions = append(e.Exceptions, x.ExceptionName)
 			}
 		}
 	}

@@ -15,6 +15,9 @@ type Config struct {
 	Token    string `json:"token,omitempty"`
 	Insecure bool   `json:"insecure,omitempty"`
 	CAFile   string `json:"ca_file,omitempty"`
+
+	// TokenFrom names where Token came from: "BITBUCKET_TOKEN" or the config file path.
+	TokenFrom string `json:"-"`
 }
 
 func dir() (string, error) {
@@ -82,7 +85,7 @@ func Load() (*Config, error) {
 		c.URL = v
 	}
 	if v := os.Getenv("BITBUCKET_TOKEN"); v != "" {
-		c.Token = v
+		c.Token, c.TokenFrom = v, "BITBUCKET_TOKEN"
 	}
 	if v := os.Getenv("BITBUCKET_CA_FILE"); v != "" {
 		c.CAFile = v
@@ -92,6 +95,9 @@ func Load() (*Config, error) {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Insecure = b
 		}
+	}
+	if c.Token != "" && c.TokenFrom == "" {
+		c.TokenFrom = p
 	}
 	c.URL = strings.TrimRight(c.URL, "/")
 	return c, nil

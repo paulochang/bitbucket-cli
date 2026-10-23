@@ -12,7 +12,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 ## STACK
 - Go 1.27 with the standard library only (`flag`, `net/http`, `encoding/json`). No third-party dependencies.
 - Bitbucket REST APIs: `/rest/api/1.0`, `/rest/build-status/1.0` and `/rest/search/latest/search`.
-- Authentication is a Personal Access Token sent as `Authorization: Bearer`. The current user's username comes from the `X-AUSERNAME` response header. Its slug comes from `GET /users?filter=<username>`, matching `name` exactly (case-insensitive): `/users/{userSlug}` takes a slug, not a username.
+- Authentication is a Personal Access Token sent as `Authorization: Bearer`. The current user's username comes from the `X-AUSERNAME` response header. `application-properties` is open to anonymous callers, so an expired or revoked token gets a 200 without that header: `me` reports the request as anonymous and names the token source (`BITBUCKET_TOKEN` or the config path). Its slug comes from `GET /users?filter=<username>`, matching `name` exactly (case-insensitive): `/users/{userSlug}` takes a slug, not a username.
 - Every request sends `X-Atlassian-Token: no-check`, so writes pass the XSRF check.
 - Install with `go install ./cmd/bbs`, which puts the binary at `~/go/bin/bbs`. The name is `bbs` because Homebrew's unrelated bitbucket-cli already uses `bb`.
 
@@ -38,6 +38,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - `GetText` fetches `/raw/` file text and `GetPlain` fetches text diffs.
   - `Post`, `Put` and `Delete` back the write commands.
   - `detect.go` finds the context path (see PATTERNS).
+  - `Error` keeps the messages and each `exceptionName`. A 401 with no JSON message reads as a rejected token, and a `NNN Unknown Reason` HTML page reads as the status text.
 - **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` from the environment, or from `~/.config/bitbucket-cli/config.json`.
   - `LogPath()` sits next to `CachePath()`: `BBS_LOG_FILE` when non-empty, else `bbs.log` in the config directory, and `""` when the home directory is unknown (logging off).
   - `BITBUCKET_INSECURE` is parsed with `strconv.ParseBool`, and an explicit false overrides the config file.
@@ -88,7 +89,9 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - Only lines containing `<em>` hits are printed, at most 5 per file. Tags are stripped before entities are decoded.
   - `--limit` counts files, not hits.
 - **Errors and writes:**
-  - HTML 404s become messages such as `PR N not found in P/r`.
+  - HTML 404s become messages such as `PR N not found in P/r`, or `comment #C not found in PR N` for a comment path.
+  - A 401 with no JSON message (HTML or empty) reads `token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens`. A 401 with a JSON message is a permission error and keeps the server's text. The token expiry can't be read in advance.
+  - A bare HTML page whose stripped text starts with `<status> ` (Bitbucket's `400 Unknown Reason ...`) reads as `http.StatusText`, e.g. `HTTP 400: Bad Request`. Other HTML keeps its stripped text.
   - `/raw/` returns the same bare HTML 404 for a missing file, repo, project or ref. On a 404 `file cat` probes the repo and then `/commits?until=REF` to report which one is wrong.
   - `pr changes`, `commit view` and `compare` share `printChanges`: renames read `MOVE new (from old)`.
   - Exit code 1 means an API error; 2 means a usage error.

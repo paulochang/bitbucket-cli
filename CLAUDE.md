@@ -53,7 +53,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 - **`internal/client`:**
   - `Get`, `GetPaged` (follows `nextPageStart`, 100 per page, up to `--limit`), `GetText` (`/raw/`), `GetPlain`, `Post`, `Put` and `Delete`.
   - `GetPlain` fetches text diffs and must send exactly `Accept: text/plain`, or the server returns JSON or 406.
-  - Errors decode to `error: bitbucket: HTTP <code>: msg`, and HTML 404s get friendlier messages.
+  - Errors decode to `error: bitbucket: HTTP <code>: msg`, HTML 404s get friendlier messages (including `comment #C not found in PR N`), a 401 without a JSON message reads as a rejected token, and `NNN Unknown Reason` HTML pages read as the status text. `Error.Exceptions` holds the `exceptionName`s, and `Client.TokenFrom` (from `Config.TokenFrom`) names the token source for `Username()`.
   - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
 - **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`. `LogPath()` gives the usage log: `BBS_LOG_FILE` when non-empty, else `bbs.log` next to the config file (`""` = logging off). `BBS_LOG=off|all` switches logging off or to log successes too.
 
