@@ -22,9 +22,9 @@ pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a));
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--draft]   (write)
-pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID] [--task]   (write)
+pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
-pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-)   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved; a stale version is "changed since it was read; run again"   (write)
+pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
@@ -730,6 +730,16 @@ func prDone(c *common, line string, resp any) error {
 	return nil
 }
 
+// prStep prints a progress line of a multi-request command: on stderr under
+// --json, so stdout stays the one JSON object, otherwise on stdout.
+func prStep(c *common, line string) {
+	if c.json {
+		fmt.Fprintln(os.Stderr, line)
+		return
+	}
+	fmt.Println(line)
+}
+
 func prBranch(b string) string {
 	if strings.HasPrefix(b, "refs/") {
 		return b
@@ -824,6 +834,7 @@ func prComment(args []string) error {
 	lt := fs.String("line-type", "ADDED", "ADDED|REMOVED|CONTEXT")
 	reply := fs.Int("reply", 0, "reply to this comment ID")
 	task := fs.Bool("task", false, "make it a task (severity BLOCKER)")
+	reopen := fs.Bool("reopen", false, "with --reply: reopen a resolved thread, reply, then resolve it again")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -832,11 +843,14 @@ func prComment(args []string) error {
 		return usageError(`"view" is a subcommand and goes first: bbs pr comment view [PROJ/repo] ID COMMENT_ID`)
 	}
 	if inList(pos, "edit") {
-		return usageError(`"edit" is a subcommand and goes first: bbs pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-)`)
+		return usageError(`"edit" is a subcommand and goes first: bbs pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]`)
 	}
 	base, _, err := prWhich(pos)
 	if err != nil {
 		return err
+	}
+	if *reopen && *reply == 0 {
+		return usageError("--reopen goes with --reply")
 	}
 	if *text == "" && *textFile == "" { // readBody's generic message, with the command name
 		return usageError("pr comment needs --body or --body-file")
@@ -871,10 +885,103 @@ func prComment(args []string) error {
 		return err
 	}
 	var out map[string]any
-	if err := cl.Post(base+"/comments", body, &out); err != nil {
+	post := func() error {
+		err := cl.Post(base+"/comments", body, &out)
+		if err != nil && *reply > 0 {
+			err = prDiagnoseResolved(cl, base, strconv.Itoa(*reply), err)
+		}
 		return err
 	}
-	return prDone(c, "commented #"+str(out, "id"), out)
+	if *reopen {
+		err = withThreadOpen(cl, c, base, strconv.Itoa(*reply), post)
+	} else {
+		err = post()
+	}
+	if out != nil { // posted, even when resolving the thread again failed
+		if derr := prDone(c, "commented #"+str(out, "id"), out); derr != nil {
+			return derr
+		}
+	}
+	return err
+}
+
+// prDiagnoseResolved explains a 400 on a write into the thread of comment cid:
+// a resolved thread rejects new replies (observed: an HTML 400 with no message).
+// It reads cid, which reports its thread's state, and names the root when the
+// thread is resolved. Any other error, a 400 on an open thread and a failed
+// diagnosis included, comes back unchanged.
+func prDiagnoseResolved(cl *client.Client, base, cid string, err error) error {
+	var ae *client.Error
+	if !errors.As(err, &ae) || ae.Status != 400 {
+		return err
+	}
+	var cm map[string]any
+	if cl.Get(base+"/comments/"+cid, nil, &cm) != nil {
+		return err
+	}
+	if resolved, _ := cm["threadResolved"].(bool); !resolved {
+		return err
+	}
+	root, rerr := prCommentRoot(cl, base, cid)
+	if rerr != nil {
+		return err
+	}
+	return errors.New("thread #" + str(root, "id") + " is resolved; reopen it with bbs pr thread reopen or pass --reopen")
+}
+
+// prThreadFlip sets threadResolved on root comment rid. It reads the comment
+// first so the PUT carries its current version.
+func prThreadFlip(cl *client.Client, base, rid string, want bool) error {
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+rid, nil, &cm); err != nil {
+		return err
+	}
+	v, ok := num(cm, "version")
+	if !ok {
+		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its thread safely", rid)
+	}
+	verb := "reopen"
+	if want {
+		verb = "resolve"
+	}
+	return prThreadPut(cl, base, rid, v, want, verb, nil)
+}
+
+// prThreadPut is the PUT shared by pr thread and --reopen: exactly
+// {version, threadResolved}, its errors mapped by prMapWriteErr.
+func prThreadPut(cl *client.Client, base, rid string, version float64, want bool, verb string, out *map[string]any) error {
+	var sink map[string]any
+	if out == nil {
+		out = &sink
+	}
+	err := cl.Put(base+"/comments/"+rid, map[string]any{"version": version, "threadResolved": want}, out)
+	return prMapWriteErr(err, rid, "can't "+verb+" thread #"+rid)
+}
+
+// withThreadOpen runs fn with the thread of comment cid open. A resolved thread
+// is reopened first and resolved again afterwards, also when fn failed (the
+// errors are joined); an open thread just runs fn. Every PUT re-reads the root
+// for its version: the edit of a root bumps it. If the reopen fails, fn is not
+// run. Resolving again records the token's user as the resolver.
+func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() error) error {
+	root, err := prCommentRoot(cl, base, cid)
+	if err != nil {
+		return err
+	}
+	if resolved, _ := root["threadResolved"].(bool); !resolved {
+		return fn()
+	}
+	rid := str(root, "id")
+	if err := prThreadFlip(cl, base, rid, false); err != nil {
+		return err
+	}
+	prStep(c, "reopened #"+rid)
+	ferr := fn()
+	rerr := prThreadFlip(cl, base, rid, true)
+	if rerr == nil {
+		prStep(c, "resolved #"+rid)
+	}
+	return errors.Join(ferr, rerr)
 }
 
 // prCommentRoot returns the root comment of the thread holding comment cid (the
@@ -1000,6 +1107,7 @@ func prCommentEdit(args []string) error {
 	fs, c := newFlags("pr comment edit")
 	text := fs.String("body", "", "the new comment text")
 	textFile := fs.String("body-file", "", "read the new text from a file (- for stdin)")
+	reopen := fs.Bool("reopen", false, "reopen a resolved thread, edit, then resolve it again")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -1019,26 +1127,53 @@ func prCommentEdit(args []string) error {
 	if err != nil {
 		return err
 	}
-	var cm map[string]any
-	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
-		return err
-	}
-	if ed, _ := prMap(cm, "permittedOperations")["editable"].(bool); !ed {
-		return fmt.Errorf("can't edit #%s: only its author can", cid)
-	}
-	if resolved, _ := cm["threadResolved"].(bool); resolved {
-		return errors.New("thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen")
-	}
-	v, ok := num(cm, "version")
-	if !ok {
-		return fmt.Errorf("comment #%s has no version in the server's answer; can't edit it safely", cid)
+	// get reads the comment and refuses what can't be edited before any PUT.
+	get := func() (map[string]any, error) {
+		var cm map[string]any
+		if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+			return nil, err
+		}
+		if ed, _ := prMap(cm, "permittedOperations")["editable"].(bool); !ed {
+			return nil, fmt.Errorf("can't edit #%s: only its author can", cid)
+		}
+		if resolved, _ := cm["threadResolved"].(bool); resolved && !*reopen {
+			return nil, errors.New("thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen or pass --reopen")
+		}
+		return cm, nil
 	}
 	var out map[string]any
-	if err := cl.Put(base+"/comments/"+cid, map[string]any{"text": body, "version": v}, &out); err != nil {
+	put := func(cm map[string]any) error {
+		v, ok := num(cm, "version")
+		if !ok {
+			return fmt.Errorf("comment #%s has no version in the server's answer; can't edit it safely", cid)
+		}
+		err := cl.Put(base+"/comments/"+cid, map[string]any{"text": body, "version": v}, &out)
 		return prMapWriteErr(err, cid, "can't edit #"+cid+": only its author can")
 	}
-	nv, _ := num(out, "version")
-	return prDone(c, "edited #"+cid+" (version "+strconv.FormatFloat(nv, 'f', -1, 64)+")", out)
+	// The first read is also the pre-flight of --reopen: a comment that can't be
+	// edited is refused before the thread is touched.
+	cm, err := get()
+	if err != nil {
+		return err
+	}
+	if resolved, _ := cm["threadResolved"].(bool); resolved && *reopen {
+		err = withThreadOpen(cl, c, base, cid, func() error {
+			cm, err := get() // the version after the reopen
+			if err != nil {
+				return err
+			}
+			return put(cm)
+		})
+	} else {
+		err = put(cm)
+	}
+	if out != nil { // edited, even when resolving the thread again failed
+		nv, _ := num(out, "version")
+		if derr := prDone(c, "edited #"+cid+" (version "+strconv.FormatFloat(nv, 'f', -1, 64)+")", out); derr != nil {
+			return derr
+		}
+	}
+	return err
 }
 
 // prThreadSet reopens (want=false) or resolves (want=true) the thread whose root
@@ -1086,8 +1221,8 @@ func prThreadSet(args []string, want bool) error {
 		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its thread safely", cid)
 	}
 	var out map[string]any
-	if err := cl.Put(base+"/comments/"+cid, map[string]any{"version": v, "threadResolved": want}, &out); err != nil {
-		return prMapWriteErr(err, cid, "can't "+verb+" thread #"+cid)
+	if err := prThreadPut(cl, base, cid, v, want, verb, &out); err != nil {
+		return err
 	}
 	return prDone(c, past+" #"+cid, out)
 }

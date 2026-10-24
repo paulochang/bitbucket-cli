@@ -104,7 +104,7 @@ func TestPrCommentEditRefusals(t *testing.T) {
 		reqs, done := prSeqServer(t, map[string][]seqResp{"GET " + ceCm: {{200, ceComment(0, true, true)}}})
 		defer done()
 		_, err := ceRun("P/r", "9", "10", "--body", "x")
-		want := "thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen"
+		want := "thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen or pass --reopen"
 		if err == nil || err.Error() != want {
 			t.Fatal(err)
 		}
