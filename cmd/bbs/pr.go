@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/paulochang/bitbucket-cli/internal/client"
 )
@@ -36,7 +37,10 @@ func prMain(args []string) error {
 	return dispatch("pr", subs{
 		"list": prList, "view": prView, "diff": prDiff, "changes": prChanges,
 		"comments": prComments, "commits": prCommits,
-		"create": prCreate, "comment": prComment,
+		"create": prCreate,
+		"comment": func(a []string) error {
+			return dispatchOr("pr comment", subs{"view": prCommentView, "edit": prCommentEdit}, prComment, a)
+		},
 		"thread": func(a []string) error {
 			return dispatch("pr thread", subs{
 				"reopen":  func(a []string) error { return prThreadSet(a, false) },
@@ -72,26 +76,30 @@ func prWhich(pos []string) (base, id string, err error) {
 	if len(rest) != 1 {
 		return "", "", usageError("expected exactly one PR ID")
 	}
-	id = strings.TrimPrefix(rest[0], "#")
-	if n, e := strconv.Atoi(id); e != nil || n <= 0 {
+	n, e := strconv.Atoi(strings.TrimPrefix(rest[0], "#"))
+	if e != nil || n <= 0 {
 		return "", "", usageError("invalid PR ID " + rest[0])
 	}
+	id = strconv.Itoa(n) // canonical: "010" and "+10" are 10
 	return repo{proj, slug}.base() + "/pull-requests/" + id, id, nil
 }
 
-// prWhich2 parses repo, PR id and comment id from positionals.
+// prWhich2 parses repo, PR id and comment id from positionals. Both ids come
+// back canonical (strconv.Itoa), because they are compared with the server's.
 func prWhich2(pos []string) (base, id, cid string, err error) {
 	proj, slug, rest, err := repoArgN(pos, 2)
 	if err != nil {
 		return "", "", "", err
 	}
-	id, cid = strings.TrimPrefix(rest[0], "#"), strings.TrimPrefix(rest[1], "#")
-	if n, e := strconv.Atoi(id); e != nil || n <= 0 {
+	n, e := strconv.Atoi(strings.TrimPrefix(rest[0], "#"))
+	if e != nil || n <= 0 {
 		return "", "", "", usageError("invalid PR ID " + rest[0])
 	}
-	if n, e := strconv.Atoi(cid); e != nil || n <= 0 {
+	m, e := strconv.Atoi(strings.TrimPrefix(rest[1], "#"))
+	if e != nil || m <= 0 {
 		return "", "", "", usageError("invalid comment ID " + rest[1])
 	}
+	id, cid = strconv.Itoa(n), strconv.Itoa(m)
 	return repo{proj, slug}.base() + "/pull-requests/" + id, id, cid, nil
 }
 
@@ -779,7 +787,7 @@ func prCreate(args []string) error {
 		return usageError("pr create needs --from and --title")
 	}
 	// An explicit empty --description is still treated as absent; an empty file is an error.
-	description, err := readBody(*desc, *descFile, "--description", "--description-file", false)
+	description, err := readBody(*desc, *descFile, "--description", "--description-file", "")
 	if err != nil {
 		return err
 	}
@@ -826,13 +834,6 @@ func prCreate(args []string) error {
 }
 
 func prComment(args []string) error {
-	// `pr comment view ...` is a subcommand; a PR id can never be that word.
-	if len(args) > 0 && args[0] == "view" {
-		return prCommentView(args[1:])
-	}
-	if len(args) > 0 && args[0] == "edit" {
-		return prCommentEdit(args[1:])
-	}
 	fs, c := newFlags("pr comment")
 	text := fs.String("body", "", "comment text")
 	textFile := fs.String("body-file", "", "read the comment text from a file (- for stdin)")
@@ -859,10 +860,7 @@ func prComment(args []string) error {
 	if *reopen && *reply == 0 {
 		return usageError("--reopen goes with --reply")
 	}
-	if *text == "" && *textFile == "" { // readBody's generic message, with the command name
-		return usageError("pr comment needs --body or --body-file")
-	}
-	comment, err := readBody(*text, *textFile, "--body", "--body-file", true)
+	comment, err := readBody(*text, *textFile, "--body", "--body-file", "pr comment")
 	if err != nil {
 		return err
 	}
@@ -938,43 +936,75 @@ func prDiagnoseResolved(cl *client.Client, base, cid string, err error, hasReope
 	if hasReopen {
 		msg += " or pass --reopen"
 	}
-	return errors.New(msg)
+	return prWrapErr(msg, err)
 }
 
-// prThreadFlip sets threadResolved on root comment rid. It reads the comment
-// first so the PUT carries its current version.
-func prThreadFlip(cl *client.Client, base, rid string, want bool) error {
-	var cm map[string]any
-	if err := cl.Get(base+"/comments/"+rid, nil, &cm); err != nil {
-		return err
-	}
+// prMsgError is an error that prints as msg but keeps err in its chain, so
+// errors.As still finds a *client.Error (the usage log reads its status).
+type prMsgError struct {
+	msg string
+	err error
+}
+
+func (e prMsgError) Error() string { return e.msg }
+func (e prMsgError) Unwrap() error { return e.err }
+
+func prWrapErr(msg string, err error) error { return prMsgError{msg, err} }
+
+// prPutVersioned PUTs fields plus the version of comment cm (cid's own GET
+// answer) to comment cid. A version is a JSON number, 0 included; one that is
+// missing is an error naming what ("change its thread") could not be done safely.
+func prPutVersioned(cl *client.Client, base, cid string, cm map[string]any, fields map[string]any, what string, out *map[string]any) error {
 	v, ok := num(cm, "version")
 	if !ok {
-		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its thread safely", rid)
+		return fmt.Errorf("comment #%s has no version in the server's answer; can't %s safely", cid, what)
 	}
-	verb := "reopen"
-	if want {
-		verb = "resolve"
+	body := map[string]any{"version": v}
+	for k, x := range fields {
+		body[k] = x
 	}
-	return prThreadPut(cl, base, rid, v, want, verb, nil)
-}
-
-// prThreadPut is the PUT shared by pr thread and --reopen: exactly
-// {version, threadResolved}, its errors mapped by prMapWriteErr.
-func prThreadPut(cl *client.Client, base, rid string, version float64, want bool, verb string, out *map[string]any) error {
 	var sink map[string]any
 	if out == nil {
 		out = &sink
 	}
-	err := cl.Put(base+"/comments/"+rid, map[string]any{"version": version, "threadResolved": want}, out)
-	return prMapWriteErr(err, rid, "can't "+verb+" thread #"+rid)
+	return cl.Put(base+"/comments/"+cid, body, out)
+}
+
+// prThreadVerb is the verb of a thread flip: reopen (want false) or resolve.
+func prThreadVerb(want bool) string {
+	if want {
+		return "resolve"
+	}
+	return "reopen"
+}
+
+// prThreadPut is the PUT shared by pr thread and --reopen: exactly
+// {version, threadResolved}, its errors mapped by prMapWriteErr. cm is the
+// root's current state, which carries the version.
+func prThreadPut(cl *client.Client, base, rid string, cm map[string]any, want bool, out *map[string]any) error {
+	err := prPutVersioned(cl, base, rid, cm, map[string]any{"threadResolved": want}, "change its thread", out)
+	return prMapWriteErr(err, rid, "can't "+prThreadVerb(want)+" thread #"+rid)
+}
+
+// prThreadFlip sets threadResolved on root comment rid. The PUT carries the
+// version of cm when it has one (the root object prCommentRoot already read);
+// otherwise, or when cm is nil, the comment is read first.
+func prThreadFlip(cl *client.Client, base, rid string, want bool, cm map[string]any) error {
+	if _, ok := num(cm, "version"); !ok {
+		cm = nil
+		if err := cl.Get(base+"/comments/"+rid, nil, &cm); err != nil {
+			return err
+		}
+	}
+	return prThreadPut(cl, base, rid, cm, want, nil)
 }
 
 // withThreadOpen runs fn with the thread of comment cid open. A resolved thread
 // is reopened first and resolved again afterwards, also when fn failed (the
-// errors are joined); an open thread just runs fn. Every PUT re-reads the root
-// for its version: the edit of a root bumps it. If the reopen fails, fn is not
-// run. Resolving again records the token's user as the resolver.
+// errors are joined); an open thread just runs fn. The reopen PUT uses the
+// version of the root prCommentRoot returned; the final resolve re-reads the
+// root, since the edit of a root bumps its version. If the reopen fails, fn is
+// not run. Resolving again records the token's user as the resolver.
 func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() error) error {
 	root, err := prCommentRoot(cl, base, cid)
 	if err != nil {
@@ -984,12 +1014,12 @@ func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() er
 		return fn()
 	}
 	rid := str(root, "id")
-	if err := prThreadFlip(cl, base, rid, false); err != nil {
+	if err := prThreadFlip(cl, base, rid, false, root); err != nil {
 		return err
 	}
 	prStep(c, "reopened #"+rid)
 	ferr := fn()
-	rerr := prThreadFlip(cl, base, rid, true)
+	rerr := prThreadFlip(cl, base, rid, true, nil)
 	if rerr == nil {
 		prStep(c, "resolved #"+rid)
 	}
@@ -1002,13 +1032,27 @@ func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() er
 // starts that page at the thread's root activity (one request). If the page does
 // not hold cid (server behaviour changed), it walks all activities as pr comments does.
 func prCommentRoot(cl *client.Client, base, cid string) (map[string]any, error) {
-	missing := fmt.Errorf("comment #%s not found in PR %s", cid, base[strings.LastIndex(base, "/")+1:])
+	missing := func(cause error) error {
+		return prWrapErr(fmt.Sprintf("comment #%s not found in PR %s", cid, base[strings.LastIndex(base, "/")+1:]), cause)
+	}
 	var page map[string]any
 	q := url.Values{"fromType": {"COMMENT"}, "fromId": {cid}, "limit": {"1"}}
 	err := cl.Get(base+"/activities", q, &page)
 	var ae *client.Error
 	if errors.As(err, &ae) && ae.Status == 404 { // Error.Path has no query, so map it here
-		return nil, missing
+		if prNoSuchPRorRepo(ae) {
+			return nil, err
+		}
+		if len(ae.Messages) == 0 && len(ae.Exceptions) == 0 { // a bare 404: ask the PR, which it may be about
+			var pr map[string]any
+			if perr := cl.Get(base, nil, &pr); perr != nil {
+				var pe *client.Error
+				if errors.As(perr, &pe) && pe.Status == 404 {
+					return nil, perr
+				}
+			}
+		}
+		return nil, missing(err)
 	}
 	if err != nil {
 		return nil, err
@@ -1039,7 +1083,20 @@ func prCommentRoot(cl *client.Client, base, cid string) (map[string]any, error) 
 			return cm, nil
 		}
 	}
-	return nil, missing
+	return nil, missing(nil)
+}
+
+// prNoSuchPRorRepo reports whether a 404 names a missing pull request,
+// repository or project (by exceptionName), as opposed to a missing comment.
+func prNoSuchPRorRepo(ae *client.Error) bool {
+	for _, x := range ae.Exceptions {
+		for _, k := range []string{"NoSuchPullRequest", "NoSuchRepository", "NoSuchProject"} {
+			if strings.Contains(x, k) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // prCommentView prints one comment with its thread context.
@@ -1064,9 +1121,11 @@ func prCommentView(args []string) error {
 	if c.raw { // --raw is the server's object: skip the root lookup
 		return c.printJSON(cm)
 	}
-	root, err := prCommentRoot(cl, base, cid)
-	if err != nil {
-		return err
+	root := cm // a draft (PENDING) is no activity until published: it is its own root
+	if str(cm, "state") != "PENDING" {
+		if root, err = prCommentRoot(cl, base, cid); err != nil {
+			return err
+		}
 	}
 	rid := str(root, "id")
 	isReply := rid != "" && rid != cid
@@ -1105,7 +1164,8 @@ func prCommentView(args []string) error {
 		pairs = append(pairs, "state", st)
 	}
 	kv(pairs...)
-	if t := strings.TrimSpace(strings.ReplaceAll(str2(cm, "text"), "\r\n", "\n")); t != "" {
+	// Only the end is trimmed: leading indentation (a code block) is content.
+	if t := strings.TrimRightFunc(strings.ReplaceAll(str2(cm, "text"), "\r\n", "\n"), unicode.IsSpace); strings.TrimSpace(t) != "" {
 		fmt.Println()
 		fmt.Println(t)
 	}
@@ -1128,10 +1188,7 @@ func prCommentEdit(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *text == "" && *textFile == "" {
-		return usageError("pr comment edit needs --body or --body-file")
-	}
-	body, err := readBody(*text, *textFile, "--body", "--body-file", true)
+	body, err := readBody(*text, *textFile, "--body", "--body-file", "pr comment edit")
 	if err != nil {
 		return err
 	}
@@ -1188,17 +1245,24 @@ func prCommentEdit(args []string) error {
 	return err
 }
 
-// prThreadSet reopens (want=false) or resolves (want=true) the thread whose root
-// comment is the last positional. It reads the comment first: a task (its own
-// state, bbs pr task) and a reply (its thread's state sits on the root) are
-// refused, and a thread already in the wanted state is reported without a PUT.
-// The PUT carries the root's version, which resolving does not bump.
-func prThreadSet(args []string, want bool) error {
-	verb, past, state := "reopen", "reopened", "open"
-	if want {
-		verb, past, state = "resolve", "resolved", "resolved"
-	}
-	fs, c := newFlags("pr thread " + verb)
+// prSetSpec describes one state flip of a comment for prSetState.
+type prSetSpec struct {
+	group, verb, past, state string // "pr thread", "reopen", "reopened", "open"
+	label                    string // before the id in the done line: "#" or "task #"
+	// refuse reports what makes the comment cm the wrong kind, before any PUT.
+	refuse func(cl *client.Client, base, cid string, cm map[string]any) error
+	// inState reports whether cm already is in the wanted state (no PUT then).
+	inState func(cm map[string]any) bool
+	// put sends the change; cm carries the version to send.
+	put func(cl *client.Client, base, cid string, cm map[string]any, out *map[string]any) error
+}
+
+// prSetState is the read, check, no-op-or-PUT of pr thread and pr task: it
+// reads the comment last in the positionals, refuses a draft and what s.refuse
+// refuses, reports a comment already in the wanted state without a PUT (--json:
+// the unchanged comment), and otherwise PUTs through s.put.
+func prSetState(s prSetSpec, args []string) error {
+	fs, c := newFlags(s.group + " " + s.verb)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -1215,80 +1279,85 @@ func prThreadSet(args []string, want bool) error {
 	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
 		return err
 	}
-	if str(cm, "severity") == "BLOCKER" {
-		return usageError("#" + cid + " is a task; use bbs pr task")
+	if str(cm, "state") == "PENDING" { // not an activity until the review is published
+		return usageError("#" + cid + " is a draft comment; publish the review first")
 	}
-	root, err := prCommentRoot(cl, base, cid)
-	if err != nil {
+	if err := s.refuse(cl, base, cid, cm); err != nil {
 		return err
 	}
-	if rid := str(root, "id"); rid != "" && rid != cid {
-		return usageError("#" + cid + " is a reply in thread #" + rid + "; pass the root id")
-	}
-	if cur, _ := cm["threadResolved"].(bool); cur == want { // --json: the unchanged comment
-		return prDone(c, "#"+cid+" already "+state, cm)
-	}
-	v, ok := num(cm, "version")
-	if !ok {
-		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its thread safely", cid)
+	if s.inState(cm) {
+		return prDone(c, "#"+cid+" already "+s.state, cm)
 	}
 	var out map[string]any
-	if err := prThreadPut(cl, base, cid, v, want, verb, &out); err != nil {
+	if err := s.put(cl, base, cid, cm, &out); err != nil {
 		return err
 	}
-	return prDone(c, past+" #"+cid, out)
+	return prDone(c, s.past+" "+s.label+cid, out)
+}
+
+// prThreadSet reopens (want=false) or resolves (want=true) the thread whose root
+// comment is the last positional. A task (its own state, bbs pr task) and a
+// reply (its thread's state sits on the root) are refused. The PUT carries the
+// root's version, which resolving does not bump.
+func prThreadSet(args []string, want bool) error {
+	s := prSetSpec{group: "pr thread", verb: "reopen", past: "reopened", state: "open", label: "#"}
+	if want {
+		s.verb, s.past, s.state = "resolve", "resolved", "resolved"
+	}
+	s.refuse = func(cl *client.Client, base, cid string, cm map[string]any) error {
+		if str(cm, "severity") == "BLOCKER" {
+			return usageError("#" + cid + " is a task; use bbs pr task")
+		}
+		root, err := prCommentRoot(cl, base, cid)
+		if err != nil {
+			return err
+		}
+		if rid := str(root, "id"); rid != "" && rid != cid {
+			return usageError("#" + cid + " is a reply in thread #" + rid + "; pass the root id")
+		}
+		return nil
+	}
+	s.inState = func(cm map[string]any) bool { cur, _ := cm["threadResolved"].(bool); return cur == want }
+	s.put = func(cl *client.Client, base, cid string, cm map[string]any, out *map[string]any) error {
+		return prThreadPut(cl, base, cid, cm, want, out)
+	}
+	return prSetState(s, args)
 }
 
 // prTaskSet resolves (want RESOLVED) or reopens (want OPEN) the task, a comment
-// with severity BLOCKER, named by the last positional. It reads the comment
-// first: a comment that is not a task is refused, and a task already in the
-// wanted state (no state counts as OPEN) is reported without a PUT. The PUT is
-// exactly {state, version}; resolving a task bumps its version. A 400 is
-// diagnosed as a resolved thread when it is one; whether that blocks a task is
-// not documented, so it is not checked up front.
+// with severity BLOCKER, named by the last positional. A comment that is not a
+// task is refused, and a task already in the wanted state (no state counts as
+// OPEN) is reported without a PUT. The PUT is exactly {state, version};
+// resolving a task bumps its version. A 400 is diagnosed as a resolved thread
+// when it is one; whether that blocks a task is not documented, so it is not
+// checked up front.
 func prTaskSet(args []string, want string) error {
-	verb, past, state := "reopen", "reopened", "open"
+	s := prSetSpec{group: "pr task", verb: "reopen", past: "reopened", state: "open", label: "task #"}
 	if want == "RESOLVED" {
-		verb, past, state = "resolve", "resolved", "resolved"
+		s.verb, s.past, s.state = "resolve", "resolved", "resolved"
 	}
-	fs, c := newFlags("pr task " + verb)
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
+	s.refuse = func(cl *client.Client, base, cid string, cm map[string]any) error {
+		if str(cm, "severity") != "BLOCKER" {
+			return usageError("#" + cid + " is not a task; use bbs pr thread")
+		}
+		return nil
 	}
-	base, _, cid, err := prWhich2(pos)
-	if err != nil {
-		return err
+	s.inState = func(cm map[string]any) bool {
+		cur := str(cm, "state")
+		if cur == "" {
+			cur = "OPEN"
+		}
+		return cur == want
 	}
-	cl, err := c.client()
-	if err != nil {
-		return err
+	s.put = func(cl *client.Client, base, cid string, cm map[string]any, out *map[string]any) error {
+		err := prPutVersioned(cl, base, cid, cm, map[string]any{"state": want}, "change its task", out)
+		if err != nil {
+			err = prDiagnoseResolved(cl, base, cid, err, false)
+			return prMapWriteErr(err, cid, "can't "+s.verb+" task #"+cid)
+		}
+		return nil
 	}
-	var cm map[string]any
-	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
-		return err
-	}
-	if str(cm, "severity") != "BLOCKER" {
-		return usageError("#" + cid + " is not a task; use bbs pr thread")
-	}
-	cur := str(cm, "state")
-	if cur == "" {
-		cur = "OPEN"
-	}
-	if cur == want { // --json: the unchanged comment
-		return prDone(c, "#"+cid+" already "+state, cm)
-	}
-	v, ok := num(cm, "version")
-	if !ok {
-		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its task safely", cid)
-	}
-	var out map[string]any
-	err = cl.Put(base+"/comments/"+cid, map[string]any{"state": want, "version": v}, &out)
-	if err != nil {
-		err = prDiagnoseResolved(cl, base, cid, err, false)
-		return prMapWriteErr(err, cid, "can't "+verb+" task #"+cid)
-	}
-	return prDone(c, past+" task #"+cid, out)
+	return prSetState(s, args)
 }
 
 // prMapWriteErr rewrites the errors of a comment-family PUT (edit now; thread
@@ -1312,10 +1381,10 @@ func prMapWriteErr(err error, cid, forbidden string) error {
 				return err
 			}
 		}
-		return fmt.Errorf("comment #%s changed since it was read; run again", cid)
+		return prWrapErr("comment #"+cid+" changed since it was read; run again", err)
 	case 401, 403:
 		if len(ae.Messages) > 0 {
-			return fmt.Errorf("%s: %s", forbidden, strings.Join(ae.Messages, "; "))
+			return prWrapErr(forbidden+": "+strings.Join(ae.Messages, "; "), err)
 		}
 	}
 	return err

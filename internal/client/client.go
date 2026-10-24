@@ -69,6 +69,28 @@ func notFound(path string) string {
 	return "not found: " + path
 }
 
+// statusLineText turns the stripped text of an error page that starts with
+// "NNN " into the status text ("400 Unknown Reason ..." -> "Bad Request"). A
+// detail after the status line is kept ("409 Conflict: repository is archived"
+// -> "Conflict: repository is archived"); the page's boilerplate is dropped. A
+// non-standard code has no status text, so msg is returned unchanged.
+func statusLineText(status int, msg string) string {
+	label := http.StatusText(status)
+	if label == "" {
+		return msg
+	}
+	rest := strings.TrimPrefix(msg, strconv.Itoa(status)+" ")
+	for _, p := range []string{"Unknown Reason", label} {
+		if after, ok := strings.CutPrefix(rest, p); ok {
+			if detail, ok := strings.CutPrefix(after, ":"); ok && strings.TrimSpace(detail) != "" {
+				return label + ": " + strings.TrimSpace(detail)
+			}
+			break
+		}
+	}
+	return label
+}
+
 func (e *Error) Error() string {
 	parts := e.Messages
 	if len(parts) == 0 && e.Status == 404 && e.Path != "" && strings.Contains(e.Raw, "<") {
@@ -80,7 +102,7 @@ func (e *Error) Error() string {
 	if len(parts) == 0 {
 		msg := strings.Join(strings.Fields(htmlTag.ReplaceAllString(e.Raw, " ")), " ")
 		if strings.Contains(e.Raw, "<") && strings.HasPrefix(msg, strconv.Itoa(e.Status)+" ") {
-			msg = http.StatusText(e.Status) // Bitbucket's "400 Unknown Reason ..." pages
+			msg = statusLineText(e.Status, msg) // Bitbucket's "400 Unknown Reason ..." pages
 		}
 		if len(msg) > 200 {
 			cut := 200

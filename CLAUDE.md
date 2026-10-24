@@ -40,7 +40,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 - **Command registry (`cmd/bbs/main.go`):**
   - Each command file (`core.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `search.go`, `log.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
   - `main.go` builds the top-level and per-group help from that registry, so adding a command never touches `main.go`. `usage` is the help text, so keep it accurate.
-  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`. Nested groups (`pr thread`, `pr task`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
+  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`; `dispatchOr` adds a default handler for a command that is also a group (`pr comment` runs `prComment` unless the first word is `view`/`edit`). Nested groups (`pr thread`, `pr task`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
 - **Per-command plumbing (`cmd/bbs/util.go`):**
   - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`.
   - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error.

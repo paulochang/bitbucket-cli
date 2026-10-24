@@ -173,10 +173,18 @@ func repoList(args []string) error {
 	return nil
 }
 
+// checkStart rejects a negative --start, which would slice out of range on client-side paging.
+func checkStart(pg *paging) error {
+	if pg.start < 0 {
+		return usageError("--start must not be negative")
+	}
+	return nil
+}
+
 // filterRepos keeps repos whose name or slug contains f (case-insensitive), then applies paging.
 func filterRepos(all []json.RawMessage, f string, pg *paging) ([]json.RawMessage, *int, error) {
-	if pg.start < 0 {
-		return nil, nil, usageError("--start must not be negative")
+	if err := checkStart(pg); err != nil {
+		return nil, nil, err
 	}
 	f = strings.ToLower(f)
 	var kept []json.RawMessage

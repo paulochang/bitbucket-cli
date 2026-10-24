@@ -406,7 +406,11 @@ func TestReadBody(t *testing.T) {
 			case file != "":
 				file = write("body", tc.file)
 			}
-			got, err := readBody(tc.inline, file, "--body", "--body-file", tc.required)
+			need := ""
+			if tc.required {
+				need = "pr x"
+			}
+			got, err := readBody(tc.inline, file, "--body", "--body-file", need)
 			var ue usageError
 			switch {
 			case tc.usage:

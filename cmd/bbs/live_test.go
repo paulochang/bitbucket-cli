@@ -99,7 +99,8 @@ func bbsIn(t *testing.T, dir string, args ...string) liveRes {
 	defer cancel()
 	c := exec.CommandContext(ctx, liveBin, args...)
 	c.Dir = dir
-	c.Env = append(os.Environ(), "BITBUCKET_CONFIG="+liveCfg)
+	// Empty BBS_LOG_FILE/BBS_LOG: the log is bbs.log next to the temporary config, whatever the shell exports.
+	c.Env = append(os.Environ(), "BITBUCKET_CONFIG="+liveCfg, "BBS_LOG_FILE=", "BBS_LOG=")
 	var so, se bytes.Buffer
 	c.Stdout, c.Stderr = &so, &se
 	err := c.Run()

@@ -110,8 +110,9 @@ func roReplyRoutes(post seqResp, rootGets ...seqResp) map[string][]seqResp {
 
 func TestPrCommentReplyReopen(t *testing.T) {
 	t.Run("happy path", func(t *testing.T) {
-		reqs, done := prSeqServer(t, roReplyRoutes(seqResp{200, `{"id":12,"version":0}`},
-			seqResp{200, roComment(10, 3, true)}, seqResp{200, roComment(10, 3, false)}))
+		// the reopen PUT uses the version of the root the activities returned;
+		// only the final resolve re-reads it
+		reqs, done := prSeqServer(t, roReplyRoutes(seqResp{200, `{"id":12,"version":0}`}, seqResp{200, roComment(10, 3, false)}))
 		defer done()
 		out, errOut, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x")
 		if err != nil {
@@ -120,7 +121,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		if out != "reopened #10\nresolved #10\ncommented #12\n" || errOut != "" {
 			t.Fatalf("%q / %q", out, errOut)
 		}
-		want := "GET /activities, GET /comments/10, PUT /comments/10, POST /comments, GET /comments/10, PUT /comments/10"
+		want := "GET /activities, PUT /comments/10, POST /comments, GET /comments/10, PUT /comments/10"
 		if got := roSeq(*reqs); got != want {
 			t.Fatal(got)
 		}
@@ -219,7 +220,6 @@ func TestPrCommentEditReopen(t *testing.T) {
 			"GET " + roBase + "/activities": {{200, cvActivities(roRootWithReply(true))}},
 			"GET " + roBase + "/comments/10": {
 				{200, roComment(10, 3, true)},  // editable check before touching the thread
-				{200, roComment(10, 3, true)},  // root, for the reopen
 				{200, roComment(10, 3, false)}, // the comment, after the reopen
 				{200, roComment(10, 4, false)}, // root again: the edit bumped its version
 			},
@@ -233,7 +233,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 		if out != "reopened #10\nresolved #10\nedited #10 (version 4)\n" || errOut != "" {
 			t.Fatalf("%q / %q", out, errOut)
 		}
-		want := "GET /comments/10, GET /activities, GET /comments/10, PUT /comments/10, GET /comments/10, PUT /comments/10, GET /comments/10, PUT /comments/10"
+		want := "GET /comments/10, GET /activities, PUT /comments/10, GET /comments/10, PUT /comments/10, GET /comments/10, PUT /comments/10"
 		if got := roSeq(*reqs); got != want {
 			t.Fatal(got)
 		}
@@ -252,7 +252,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 		reqs, done := prSeqServer(t, map[string][]seqResp{
 			"GET " + roBase + "/activities":  {{200, cvActivities(roRootWithReply(true))}},
 			"GET " + roBase + "/comments/11": {{200, roComment(11, 1, true)}, {200, roComment(11, 1, false)}},
-			"GET " + roBase + "/comments/10": {{200, roComment(10, 3, true)}, {200, roComment(10, 3, false)}},
+			"GET " + roBase + "/comments/10": {{200, roComment(10, 3, false)}},
 			"PUT " + roBase + "/comments/10": {{200, `{"id":10}`}},
 			"PUT " + roBase + "/comments/11": {{200, `{"id":11,"version":2}`}},
 		})
@@ -261,7 +261,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "GET /comments/11, GET /activities, GET /comments/10, PUT /comments/10, GET /comments/11, PUT /comments/11, GET /comments/10, PUT /comments/10"
+		want := "GET /comments/11, GET /activities, PUT /comments/10, GET /comments/11, PUT /comments/11, GET /comments/10, PUT /comments/10"
 		if got := roSeq(*reqs); got != want {
 			t.Fatal(got)
 		}
@@ -285,7 +285,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 	t.Run("json: step lines on stderr", func(t *testing.T) {
 		_, done := prSeqServer(t, map[string][]seqResp{
 			"GET " + roBase + "/activities":  {{200, cvActivities(roRootWithReply(true))}},
-			"GET " + roBase + "/comments/10": {{200, roComment(10, 3, true)}, {200, roComment(10, 3, true)}, {200, roComment(10, 3, false)}, {200, roComment(10, 4, false)}},
+			"GET " + roBase + "/comments/10": {{200, roComment(10, 3, true)}, {200, roComment(10, 3, false)}, {200, roComment(10, 4, false)}},
 			"PUT " + roBase + "/comments/10": {{200, `{"id":10}`}, {200, `{"id":10,"version":4}`}, {200, `{"id":10}`}},
 		})
 		defer done()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime/debug"
 	"sort"
@@ -88,6 +89,9 @@ func logRun(args []string, err error, code int, kind string, dur time.Duration) 
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	// Under the lock the size is checked again by whoever got it, so only one
+	// process rotates and bbs.log.1 is never overwritten by a fresh tiny file.
+	defer lockLog(path)()
 	if fi, serr := os.Stat(path); serr == nil && fi.Size() > logMaxBytes {
 		_ = os.Rename(path, path+".1")
 	}
@@ -131,7 +135,10 @@ func buildRev() string {
 var redactedFlags = map[string]bool{"body": true, "description": true, "title": true, "message": true}
 
 // redactArgs returns a copy of args with the values of the free-text flags
-// replaced, in the --f v, --f=v, -f v and -f=v forms. Nothing after "--" is a flag.
+// replaced, in the --f v, --f=v, -f v and -f=v forms. Unquoted free text spills
+// into the following words, so every token up to the next "-"-prefixed one (or
+// "--") is redacted too, which may hide a trailing repo or ID. Nothing after "--"
+// is a flag.
 func redactArgs(args []string) []string {
 	out := make([]string, len(args))
 	copy(out, args)
@@ -150,6 +157,10 @@ func redactArgs(args []string) []string {
 		if hasEq {
 			out[i] = a[:strings.Index(a, "=")+1] + redacted(a[strings.Index(a, "=")+1:])
 		} else if i+1 < len(out) {
+			out[i+1] = redacted(out[i+1]) // the value itself, even if it starts with "-"
+			i++
+		}
+		for i+1 < len(out) && !strings.HasPrefix(out[i+1], "-") {
 			out[i+1] = redacted(out[i+1])
 			i++
 		}
@@ -188,6 +199,9 @@ func logMain(args []string) error {
 		if _, err := time.Parse("2006-01-02", *since); err != nil {
 			return usageError("--since must be YYYY-MM-DD")
 		}
+	}
+	if err := checkStart(p); err != nil {
+		return err
 	}
 	c.json = c.json || c.raw
 
@@ -270,8 +284,57 @@ type logGroup struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// logCommand is the first one or two args: the second only when it isn't a flag.
+// commandWordRe matches a literal command word or an alternation (`reopen|resolve`) in a usage line.
+var commandWordRe = regexp.MustCompile(`^[a-z][a-z-]*(\|[a-z][a-z-]*)*$`)
+
+// commandPaths lists the command-word sequences of the registered usage lines
+// ("pr comment view", "pr thread resolve"), read from the words after the
+// command name up to the first argument or flag.
+func commandPaths(name string) [][]string {
+	c, ok := registry[name]
+	if !ok {
+		return nil
+	}
+	var out [][]string
+	for _, l := range strings.Split(c.usage, "\n") {
+		w := strings.Fields(l)
+		if len(w) == 0 || w[0] != name {
+			continue
+		}
+		paths := [][]string{{name}}
+		for _, word := range w[1:] {
+			if !commandWordRe.MatchString(word) {
+				break
+			}
+			var next [][]string
+			for _, p := range paths {
+				for _, alt := range strings.Split(word, "|") {
+					next = append(next, append(append([]string(nil), p...), alt))
+				}
+			}
+			paths = next
+		}
+		out = append(out, paths...)
+	}
+	return out
+}
+
+// logCommand is the real command words of a run ("pr comment view", "pr thread
+// resolve"), the longest registered path that prefixes args. Otherwise (an
+// unknown command) it is the first one or two args, the second only when it
+// isn't a flag.
 func logCommand(args []string) string {
+	var best []string
+	if len(args) > 0 {
+		for _, p := range commandPaths(args[0]) {
+			if len(p) > len(best) && len(p) <= len(args) && reflect.DeepEqual(p, args[:len(p)]) {
+				best = p
+			}
+		}
+	}
+	if best != nil {
+		return strings.Join(best, " ")
+	}
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		return args[0] + " " + args[1]
 	}

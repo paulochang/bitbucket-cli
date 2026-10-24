@@ -86,19 +86,33 @@ type subs map[string]func(args []string) error
 
 // dispatch runs args[0] from the subcommand map, or returns a usageError listing the choices.
 func dispatch(cmdName string, m subs, args []string) error {
+	return dispatchOr(cmdName, m, nil, args)
+}
+
+// dispatchOr is dispatch for a command that also does its own work: when args
+// is empty or args[0] is neither "help" nor a subcommand (a repo, a PR id, a
+// flag, -h), def runs with all of args instead of the unknown-subcommand error;
+// its flag set then answers -h with its own usage line.
+func dispatchOr(cmdName string, m subs, def func(args []string) error, args []string) error {
 	names := make([]string, 0, len(m))
 	for k := range m {
 		names = append(names, k)
 	}
 	sort.Strings(names)
+	if len(args) == 0 && def != nil {
+		return def(args)
+	}
 	if len(args) == 0 {
 		return usageError(cmdName + ": missing subcommand (" + strings.Join(names, "|") + ")")
 	}
-	if isHelpArg(args[0]) {
+	if isHelpArg(args[0]) && (def == nil || args[0] == "help") { // def's own flags answer -h
 		fmt.Print(nestedUsage(cmdName))
 		return nil
 	}
 	f, ok := m[args[0]]
+	if !ok && def != nil {
+		return def(args)
+	}
 	if !ok {
 		return unknownError(fmt.Sprintf("unknown subcommand %q for %s (%s)", args[0], cmdName, strings.Join(names, "|")))
 	}
@@ -434,19 +448,21 @@ func parseRemote(raw string) (proj, slug string, ok bool) {
 }
 
 // readBody resolves a free-text value given inline or through a file flag.
+// need names the command when the text is required ("" = optional): giving
+// neither is then the usage error "<need> needs --body or --body-file".
 // File "-" reads stdin. From a file or stdin it strips exactly one trailing
 // "\n" or "\r\n" (the one editors and heredocs add) and nothing else; inline
 // text is returned as given. Giving both, or neither when required, or an
 // empty body from a file are usage errors; a read failure is a plain error.
-func readBody(inline, file, inlineName, fileName string, required bool) (string, error) {
+func readBody(inline, file, inlineName, fileName, need string) (string, error) {
 	switch {
 	case inline != "" && file != "":
 		return "", usageError(inlineName + " and " + fileName + " are mutually exclusive")
 	case inline != "":
 		return inline, nil
 	case file == "":
-		if required {
-			return "", usageError("needs " + inlineName + " or " + fileName)
+		if need != "" {
+			return "", usageError(need + " needs " + inlineName + " or " + fileName)
 		}
 		return "", nil
 	}
