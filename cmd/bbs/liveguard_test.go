@@ -8,6 +8,10 @@ var liveDenied = map[string]bool{
 	"create": true, "comment": true, "approve": true, "unapprove": true,
 	"needs-work": true, "merge": true, "decline": true,
 	"thread": true, // pr thread reopen|resolve
+	// pr task reopen|resolve. The guard matches any argv token, so a live search
+	// for the bare word "task" would be refused (the default BBS_LIVE_SEARCH,
+	// PimRestApiImpl, is unaffected).
+	"task": true,
 }
 
 // liveRefused reports whether the live suite must refuse to run args: any token
@@ -36,6 +40,7 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "comment"}, true},
 		{[]string{"pr", "comment", "edit", "P/r", "9", "5"}, true},
 		{[]string{"pr", "thread", "resolve", "P/r", "9", "5"}, true},
+		{[]string{"pr", "task", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "merge", "P/r", "9"}, true},
 		{[]string{"pr", "comment", "view", "comment"}, true},
 	} {

@@ -26,6 +26,7 @@ pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N 
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
+pr task reopen|resolve [PROJ/repo] ID TASK_ID   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id", or "#id already open|resolved" without a request; refuses a comment that is not a task (use pr thread)   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
 pr decline [PROJ/repo] ID                (write)`, run: prMain})
@@ -40,6 +41,12 @@ func prMain(args []string) error {
 			return dispatch("pr thread", subs{
 				"reopen":  func(a []string) error { return prThreadSet(a, false) },
 				"resolve": func(a []string) error { return prThreadSet(a, true) },
+			}, a)
+		},
+		"task": func(a []string) error {
+			return dispatch("pr task", subs{
+				"reopen":  func(a []string) error { return prTaskSet(a, "OPEN") },
+				"resolve": func(a []string) error { return prTaskSet(a, "RESOLVED") },
 			}, a)
 		},
 		"approve":    func(a []string) error { return prReview("approve", "APPROVED", "approved", a) },
@@ -888,7 +895,7 @@ func prComment(args []string) error {
 	post := func() error {
 		err := cl.Post(base+"/comments", body, &out)
 		if err != nil && *reply > 0 {
-			err = prDiagnoseResolved(cl, base, strconv.Itoa(*reply), err)
+			err = prDiagnoseResolved(cl, base, strconv.Itoa(*reply), err, true)
 		}
 		return err
 	}
@@ -908,9 +915,10 @@ func prComment(args []string) error {
 // prDiagnoseResolved explains a 400 on a write into the thread of comment cid:
 // a resolved thread rejects new replies (observed: an HTML 400 with no message).
 // It reads cid, which reports its thread's state, and names the root when the
-// thread is resolved. Any other error, a 400 on an open thread and a failed
-// diagnosis included, comes back unchanged.
-func prDiagnoseResolved(cl *client.Client, base, cid string, err error) error {
+// thread is resolved; hasReopen adds the --reopen hint for commands that have
+// the flag. Any other error, a 400 on an open thread and a failed diagnosis
+// included, comes back unchanged.
+func prDiagnoseResolved(cl *client.Client, base, cid string, err error, hasReopen bool) error {
 	var ae *client.Error
 	if !errors.As(err, &ae) || ae.Status != 400 {
 		return err
@@ -926,7 +934,11 @@ func prDiagnoseResolved(cl *client.Client, base, cid string, err error) error {
 	if rerr != nil {
 		return err
 	}
-	return errors.New("thread #" + str(root, "id") + " is resolved; reopen it with bbs pr thread reopen or pass --reopen")
+	msg := "thread #" + str(root, "id") + " is resolved; reopen it with bbs pr thread reopen"
+	if hasReopen {
+		msg += " or pass --reopen"
+	}
+	return errors.New(msg)
 }
 
 // prThreadFlip sets threadResolved on root comment rid. It reads the comment
@@ -1225,6 +1237,58 @@ func prThreadSet(args []string, want bool) error {
 		return err
 	}
 	return prDone(c, past+" #"+cid, out)
+}
+
+// prTaskSet resolves (want RESOLVED) or reopens (want OPEN) the task, a comment
+// with severity BLOCKER, named by the last positional. It reads the comment
+// first: a comment that is not a task is refused, and a task already in the
+// wanted state (no state counts as OPEN) is reported without a PUT. The PUT is
+// exactly {state, version}; resolving a task bumps its version. A 400 is
+// diagnosed as a resolved thread when it is one; whether that blocks a task is
+// not documented, so it is not checked up front.
+func prTaskSet(args []string, want string) error {
+	verb, past, state := "reopen", "reopened", "open"
+	if want == "RESOLVED" {
+		verb, past, state = "resolve", "resolved", "resolved"
+	}
+	fs, c := newFlags("pr task " + verb)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base, _, cid, err := prWhich2(pos)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+		return err
+	}
+	if str(cm, "severity") != "BLOCKER" {
+		return usageError("#" + cid + " is not a task; use bbs pr thread")
+	}
+	cur := str(cm, "state")
+	if cur == "" {
+		cur = "OPEN"
+	}
+	if cur == want { // --json: the unchanged comment
+		return prDone(c, "#"+cid+" already "+state, cm)
+	}
+	v, ok := num(cm, "version")
+	if !ok {
+		return fmt.Errorf("comment #%s has no version in the server's answer; can't change its task safely", cid)
+	}
+	var out map[string]any
+	err = cl.Put(base+"/comments/"+cid, map[string]any{"state": want, "version": v}, &out)
+	if err != nil {
+		err = prDiagnoseResolved(cl, base, cid, err, false)
+		return prMapWriteErr(err, cid, "can't "+verb+" task #"+cid)
+	}
+	return prDone(c, past+" task #"+cid, out)
 }
 
 // prMapWriteErr rewrites the errors of a comment-family PUT (edit now; thread
