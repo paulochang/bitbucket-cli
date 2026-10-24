@@ -25,7 +25,7 @@ To try a command against the server, source the env by absolute path and don't `
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it. Never run `pr create|comment|approve|unapprove|needs-work|merge|decline` as a test. Write commands are tested with httptest only.
+- **Treat the live server as production.** Only run read commands against it. Never run `pr create|comment|comment edit|thread|task|approve|unapprove|needs-work|merge|decline` as a test (`pr comment view` is the one read in that group). Write commands are tested with httptest only.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index
@@ -38,9 +38,9 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 ## Architecture
 
 - **Command registry (`cmd/bbs/main.go`):**
-  - Each command file (`core.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `search.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
+  - Each command file (`core.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `search.go`, `log.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
   - `main.go` builds the top-level and per-group help from that registry, so adding a command never touches `main.go`. `usage` is the help text, so keep it accurate.
-  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`.
+  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`. Nested groups (`pr thread`, `pr task`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
 - **Per-command plumbing (`cmd/bbs/util.go`):**
   - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`.
   - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error.
@@ -77,12 +77,13 @@ The skill documents this contract to agents, so any change to it is user-facing.
 
 ## Tests
 
-- **Fake servers:** unit tests run `run([]string{...})` in-process via `capture`/`runOut` (`captureBoth`/`runBoth` in `util_test.go` also return stderr) against one of two httptest servers.
+- **Fake servers:** unit tests run `run([]string{...})` in-process via `capture`/`runOut` (`captureBoth`/`runBoth` in `util_test.go` also return stderr) against one of three httptest servers.
   - `newFake` in `code_test.go` is keyed by path. A `text:` body is served only to `Accept: text/plain`; `text:\x00` does the reverse.
   - `prServer` in `pr_test.go` is keyed by `"METHOD path"` and records request bodies, which is how the write commands are checked.
-  - Both set `BITBUCKET_URL`, `BITBUCKET_TOKEN` and a temporary `BITBUCKET_CONFIG`, which also keeps the context-path cache out of `~`.
+  - `prSeqServer` in `pr_test.go`, for multi-step writes (GET → PUT → GET …): a FIFO of responses per `"METHOD path"` (the last one repeats) and an ordered log of method, path, query and body.
+  - All three set `BITBUCKET_URL`, `BITBUCKET_TOKEN` and a temporary `BITBUCKET_CONFIG`, which also keeps the context-path cache out of `~`.
   - Tests that run the real `main()` (`runMainHelper` in `usage_test.go`) also set `HOME`, `BITBUCKET_CONFIG`, `BBS_LOG_FILE=` and `BBS_LOG=`, so the usage log never reaches the real `~`. Log tests set `BBS_LOG_FILE` to a temp file.
-- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands. Mark a new write subcommand's usage line `(write)` and add it to `liveDenied`; `TestLiveGuardDeniesWrites` fails if a `(write)` subcommand is missing.
+- **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands: `liveDenied` and `liveRefused` (which allows exactly `pr comment view`) live in the untagged `liveguard_test.go`, so `TestLiveRefused` runs in the normal suite. Mark a new write subcommand's usage line `(write)` and add it to `liveDenied`; `TestLiveGuardDeniesWrites` fails if a `(write)` subcommand is missing.
 
 ## Keep in sync when behaviour changes
 
