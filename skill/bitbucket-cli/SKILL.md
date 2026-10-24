@@ -1,12 +1,12 @@
 ---
 name: bitbucket-cli
-description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git). Use for Bitbucket, bitbucket.example.com, pull requests/PRs, code review on Bitbucket, reading files or searching code in a remote repo, branches, tags, commits, compare, build status, or any `PROJ/repo` reference (e.g. ZETA/zeta-marketplace, ACME/acme-site). NOT GitHub (no gh), and NOT the Homebrew `bb` binary at /opt/homebrew/bin/bb, which is a different tool.
+description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git). Use for Bitbucket, bitbucket.example.com, pull requests/PRs, code review on Bitbucket, reading files or searching code in a remote repo, branches, tags, commits, compare, build status, or any `PROJ/repo` reference (e.g. ZETA/zeta-marketplace, ACME/acme-site). Also for PR writes the user explicitly asks for: commenting, replying, editing a comment, resolving or reopening threads and tasks, approving, merging. NOT GitHub (no gh), and NOT the Homebrew `bb` binary at /opt/homebrew/bin/bb, which is a different tool.
 ---
 
 # bbs CLI (Bitbucket Data Center 8.19.29, REST 1.0)
 
 Source: `/path/to/bitbucket-cli`. Reinstall after code changes with `go install ./cmd/bbs` (installs to `~/go/bin`, which is on PATH). This skill file lives in the repo at `skill/bitbucket-cli/` and `~/.claude/skills/bitbucket-cli` is a symlink to it, so edit it there and commit.
-Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live read-only suite: `set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 8s; it refuses write subcommands). If its fixtures change, override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
+Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live read-only suite: `set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 15s; it refuses write subcommands, so it leaves nothing on the server). If the repo token is rejected, run it with the fallback token below. If its fixtures change, override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
 ## Configuration
 
@@ -16,11 +16,19 @@ The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Be
 set -a && . /path/to/bitbucket-cli/.env && set +a && bbs pr view 9
 ```
 
+If that fails with `token rejected (expired or revoked?)` or a missing token, fall back to the 1Password secure note `Vault/notes-env`, through the Notes vault env file that references it (it has `BITBUCKET_URL` and `BITBUCKET_TOKEN`; check with `envkeys has BITBUCKET_TOKEN -f /path/to/notes/.env`). Single quotes, so the inner shell sees the injected values:
+
+```bash
+op run --env-file=/path/to/notes/.env -- sh -c 'bbs pr view ACME/acme-site 9'
+```
+
+`op run` masks the values in output; never print the note's fields directly.
+
 Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds the PAT and other secrets. Never dump the environment (`env`, `printenv`) after sourcing it. The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~/.config/bitbucket-cli/cache.json` only after a probe succeeds, so a run with the VPN down caches nothing. Redirects to another host are ignored. `BITBUCKET_INSECURE` takes any Go bool (`1`/`true`/`0`/`false`...); an explicit false overrides `insecure: true` in the config file.
 
 ## Repo argument
 
-- `PROJ/repo` as first positional; lowercase keys work; personal repos are `~USER/repo`.
+- `PROJ/repo` as first positional; lowercase keys work; personal repos are `~USER/repo`. There is no `--repo` flag (only `search --repo`): `bbs pr view 4710 --repo ACME/acme-site` fails with `flag provided but not defined: -repo` (exit 2); write `bbs pr view ACME/acme-site 4710`.
 - Omitted: inferred from `git remote get-url origin` (ssh, https `/git/scm/`, scp forms) of the current directory. Run from inside the target clone, or pass `PROJ/repo` explicitly.
 - Commands with a path positional (`file cat|ls|find`, `commit view|diff`, `pr view` ID...) take a repo spec only when there is an extra positional. A lone `file ls X` inside a clone is a path; outside a clone it is a repo. List another repo's root with `bbs file ls PROJ/repo .`.
 
@@ -50,7 +58,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs file find [R] PATTERN [--at REF]` | Cap 200. `*` does not cross `/`, `**` does; a pattern without `/` matches basenames; `[!x]` negates a class; plain text = case-insensitive substring |
 | `bbs search QUERY... [--project P] [--repo PROJ/repo] [--ext E]` | Code search; `--repo` needs the full `PROJ/repo`. Prints `PROJ/repo:path` then `  LINE: text` (max 5 per file, then `... +N more`), footer `(N files)` = total matching files. `--json` = `{"results":[{repo,file,hits,lines:[{line,text}]}],"total":N}`, lines in numeric order. `--limit`/`--start` count files, not hits. `project:`/`repo:`/`ext:` modifiers come from the flags |
 | `bbs build status [R] COMMIT_OR_REF` | STATE, KEY, NAME, DATE, URL; `(none)` when no builds |
-| `bbs log [--kind K] [--since YYYY-MM-DD] [--group] [--all]` | The local usage log (see Usage log), newest first: DATE, KIND, EXIT, ARGS, ERROR; `--group` gives COUNT, KIND, COMMAND, ERROR, most frequent first, COMMAND being the full command words (`pr comment view`, `pr thread resolve`); `--all` also reads the rotated file; `(none)` / `[]` when empty |
+| `bbs log [--kind K] [--since YYYY-MM-DD] [--group] [--all] [--limit N] [--start N]` | The local usage log (see Usage log), newest first: DATE, KIND, EXIT, ARGS, ERROR; `--group` gives COUNT, KIND, COMMAND, ERROR, most frequent first, COMMAND being the full command words (`pr comment view`, `pr thread resolve`); `--all` also reads the rotated file; `(none)` / `[]` when empty |
 
 ## Output conventions
 
@@ -97,7 +105,7 @@ Exploring an unknown repo: `repo view` → `file ls` → `file find` → `search
 
 ## Usage log
 
-Every failed run (exit 1 or 2) is appended as one JSON line to `bbs.log`, next to `config.json` (`~/.config/bitbucket-cli/bbs.log`; override with `BBS_LOG_FILE`). Its `kind` is `unknown` (unknown command or subcommand), `usage` (bad flags or positionals), `api` (an HTTP error, with its status) or `error`. Values of `--body`, `--description`, `--title` and `--message` are replaced by `<N chars>`, and so is every following word up to the next flag (unquoted text spills into positionals); the token is never in argv. `BBS_LOG=all` also logs successful runs and `-h`; `BBS_LOG=off` disables it. Logging never changes output or exit code, and the file rotates to `bbs.log.1` above 1 MiB. Nothing is sent anywhere. `bbs log --group --kind unknown` and `--kind usage` show which commands and flags agents get wrong, so check them before editing this skill.
+Every failed run (exit 1 or 2) is appended as one JSON line to `bbs.log`, next to `config.json` (`~/.config/bitbucket-cli/bbs.log`; override with `BBS_LOG_FILE`). Its `kind` is `unknown` (unknown command or subcommand), `usage` (bad flags or positionals), `api` (an HTTP error, with its status) or `error`. Values of `--body`, `--description`, `--title` and `--message` are replaced by `<N chars>`, and so is every following word up to the next flag (unquoted text spills into positionals); the token is never in argv. `BBS_LOG=all` also logs successful runs and `-h`; `BBS_LOG=off` disables it. Logging never changes output or exit code, and the file rotates to `bbs.log.1` above 1 MiB (under a lock on `bbs.log.lock`, so parallel runs are safe). Nothing is sent anywhere. `bbs log --group --kind unknown` and `--kind usage` show which commands and flags agents get wrong, so check them before editing this skill.
 
 ## Write commands: ask first
 
@@ -109,7 +117,8 @@ Bodies with shell-special characters (backticks, `$`, quotes, `<x>`): pass `pr c
 
 - Users are usernames/slugs (`alice.example`); `me` and the review commands look up your slug with `/users?filter=<username>`, so they also work when the slug differs from the username; `bitbucket.system-user` posts automatic comments (e.g. stale-PR notices), which can look contradictory on an open PR.
 - Errors print as `error: bitbucket: HTTP <code>: msg`; exit 1 for API errors, 2 for usage errors. Usage errors, bad flag values included, are one `error: ...` line; `bbs pr` without a subcommand lists the subcommands in that line. A 401 with no server message reads `token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens` (a token's expiry is fixed at creation and can't be checked ahead); a 401 with a server message is a permission error and keeps its text; Bitbucket's `400 Unknown Reason` HTML pages read `HTTP 400: Bad Request` (any detail after the status line is kept). Missing objects read `comment #9 not found in PR N`, `PR 99999 not found in PROJ/repo` or `not found: PROJ/repo`.
-- Help for one group or subcommand only: `bbs help pr`, `bbs pr -h`, `bbs pr diff -h`. Cheaper than the full `bbs --help`.
+- Help for one group or subcommand only: `bbs help pr`, `bbs pr -h`, `bbs pr diff -h`, `bbs pr comment help` (the plain, `view` and `edit` lines). Cheaper than the full `bbs --help`.
+- PR and comment ids take an optional `#` (`#4711`), as copied from `pr comments`.
 - `pr view` has no comment/task counts (the single-PR endpoint doesn't return them); use `pr comments`.
 
 ## Known gaps

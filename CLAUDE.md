@@ -13,8 +13,10 @@ go test ./...                                               # unit tests, httpte
 go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
 go install ./cmd/bbs                                        # reinstall ~/go/bin/bbs (on PATH) after any change
 
-# Live read-only suite against the real server (about 8s). -count=1 skips cached results.
+# Live read-only suite against the real server (about 15s). -count=1 skips cached results.
 set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
+# If the repo token is rejected (401), use the 1Password note Vault/notes-env instead:
+op run --env-file=/path/to/notes/.env -- sh -c 'BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/'
 ```
 
 The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
