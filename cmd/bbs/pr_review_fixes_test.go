@@ -169,7 +169,7 @@ func TestPrCommentNeedsBody(t *testing.T) {
 func TestPrCommentDispatch(t *testing.T) {
 	for _, w := range []string{"help"} {
 		out, err := runOutErr("pr", "comment", w)
-		if err != nil || strings.Count(out, "\n") != 3 || !strings.HasPrefix(out, "pr comment [PROJ/repo] ID") ||
+		if err != nil || strings.Count(out, "\n") != 4 || !strings.HasPrefix(out, "pr comment [PROJ/repo] ID") ||
 			!strings.Contains(out, "\npr comment view ") || !strings.Contains(out, "\npr comment edit ") {
 			t.Fatalf("%s: %v %q", w, err, out)
 		}

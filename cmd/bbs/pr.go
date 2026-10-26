@@ -27,6 +27,7 @@ pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-]
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
+pr comment delete [PROJ/repo] ID COMMENT_ID   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
 pr task reopen|resolve [PROJ/repo] ID TASK_ID   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id", or "#id already open|resolved" without a request; refuses a comment that is not a task (use pr thread)   (write)
 pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users); prints "added USER", or "USER already a reviewer" / "USER is the author" without a request; one failing user doesn't stop the rest (exit 1 at the end)   (write)
@@ -42,7 +43,7 @@ func prMain(args []string) error {
 		"comments": prComments, "commits": prCommits,
 		"create": prCreate, "edit": prEdit,
 		"comment": func(a []string) error {
-			return dispatchOr("pr comment", subs{"view": prCommentView, "edit": prCommentEdit}, prComment, a)
+			return dispatchOr("pr comment", subs{"view": prCommentView, "edit": prCommentEdit, "delete": prCommentDelete}, prComment, a)
 		},
 		"thread": func(a []string) error {
 			return dispatch("pr thread", subs{
@@ -1029,6 +1030,9 @@ func prComment(args []string) error {
 	if inList(pos, "view") {
 		return usageError(`"view" is a subcommand and goes first: bbs pr comment view [PROJ/repo] ID COMMENT_ID`)
 	}
+	if inList(pos, "delete") {
+		return usageError(`"delete" is a subcommand and goes first: bbs pr comment delete [PROJ/repo] ID COMMENT_ID`)
+	}
 	if inList(pos, "edit") {
 		return usageError(`"edit" is a subcommand and goes first: bbs pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]`)
 	}
@@ -1422,6 +1426,49 @@ func prCommentEdit(args []string) error {
 		}
 	}
 	return err
+}
+
+// prCommentDelete deletes a comment or task. It reads the comment first: the
+// DELETE needs its current version (0 included), and a comment with replies or
+// one the token may not delete is refused before anything is sent. A resolved
+// thread is not refused here; whatever the server answers is shown.
+func prCommentDelete(args []string) error {
+	fs, c := newFlags("pr comment delete")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base, _, cid, err := prWhich2(pos)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+		return err
+	}
+	if n := len(prSlice(cm, "comments")); n > 0 {
+		replies := "replies"
+		if n == 1 {
+			replies = "reply"
+		}
+		return fmt.Errorf("can't delete #%s: it has %d %s", cid, n, replies)
+	}
+	if del, _ := prMap(cm, "permittedOperations")["deletable"].(bool); !del {
+		return fmt.Errorf("can't delete #%s: you may not delete it (only its author or a repo admin can)", cid)
+	}
+	v, ok := num(cm, "version")
+	if !ok {
+		return fmt.Errorf("comment #%s has no version in the server's answer; can't delete it safely", cid)
+	}
+	err = cl.Delete(base+"/comments/"+cid, url.Values{"version": {strconv.FormatFloat(v, 'f', -1, 64)}}, nil)
+	if err = prMapWriteErr(err, cid, "can't delete #"+cid); err != nil {
+		return err
+	}
+	return prDone(c, "deleted #"+cid, nil)
 }
 
 // prSetSpec describes one state flip of a comment for prSetState.

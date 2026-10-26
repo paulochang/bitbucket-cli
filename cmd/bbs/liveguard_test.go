@@ -50,6 +50,7 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "comment", "P/r", "9", "--body", "x"}, true},
 		{[]string{"pr", "comment"}, true},
 		{[]string{"pr", "comment", "edit", "P/r", "9", "5"}, true},
+		{[]string{"pr", "comment", "delete", "P/r", "9", "5"}, true},
 		{[]string{"pr", "edit", "P/r", "9", "--title", "x"}, true},
 		{[]string{"pr", "thread", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "task", "resolve", "P/r", "9", "5"}, true},
