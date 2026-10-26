@@ -22,13 +22,13 @@ pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat]   unified d
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
-pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--draft]   (write)
+pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft]   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
 pr task reopen|resolve [PROJ/repo] ID TASK_ID   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id", or "#id already open|resolved" without a request; refuses a comment that is not a task (use pr thread)   (write)
-pr reviewer add [PROJ/repo] ID USER...   add reviewers (no PR version needed); prints "added USER", or "USER already a reviewer" / "USER is the author" without a request; one failing user doesn't stop the rest (exit 1 at the end)   (write)
+pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users); prints "added USER", or "USER already a reviewer" / "USER is the author" without a request; one failing user doesn't stop the rest (exit 1 at the end)   (write)
 pr reviewer remove [PROJ/repo] ID USER...   prints "removed USER", or "USER not a reviewer" without a request; the user stays a participant   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
@@ -786,6 +786,7 @@ func prCreate(args []string) error {
 	draft := fs.Bool("draft", false, "create as draft")
 	var reviewers prMulti
 	fs.Var(&reviewers, "reviewer", "reviewer username (repeatable)")
+	revFrom := fs.String("reviewers-from", "", "also add the reviewers of this PR (same repo)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -805,11 +806,34 @@ func prCreate(args []string) error {
 	if err != nil {
 		return err
 	}
+	src := ""
+	if *revFrom != "" {
+		if src, err = prID(*revFrom, "PR ID"); err != nil {
+			return err
+		}
+	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
 	base := repo{proj, slug}.base()
+	var cands []prCand
+	if src != "" {
+		var sp map[string]any
+		if err := cl.Get(base+"/pull-requests/"+src, nil, &sp); err != nil {
+			return err
+		}
+		cands = prMergeUsers(reviewers, prReviewerUsers(sp))
+		if prHasCopied(cands) {
+			me, err := cl.Username()
+			if err != nil {
+				return err
+			}
+			cands = prDropCopied(cands, me)
+		}
+	} else {
+		cands = prMergeUsers(reviewers, nil)
+	}
 	if *to == "" {
 		var db map[string]any
 		if err := cl.Get(base+"/default-branch", nil, &db); err != nil {
@@ -829,10 +853,10 @@ func prCreate(args []string) error {
 	if *draft {
 		body["draft"] = true
 	}
-	if len(reviewers) > 0 {
+	if len(cands) > 0 {
 		var rs []any
-		for _, r := range reviewers {
-			rs = append(rs, map[string]any{"user": map[string]any{"name": r}})
+		for _, cd := range cands {
+			rs = append(rs, map[string]any{"user": map[string]any{"name": cd.name}})
 		}
 		body["reviewers"] = rs
 	}
@@ -845,6 +869,36 @@ func prCreate(args []string) error {
 		href = str(l[0], "href")
 	}
 	return prDone(c, strings.TrimSpace("created #"+str(out, "id")+" "+href), out)
+}
+
+// prHasCopied reports whether any candidate came from a source PR.
+func prHasCopied(cands []prCand) bool {
+	for _, cd := range cands {
+		if cd.copied != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// prDropCopied removes the copied users that cannot be reviewers of a new PR:
+// the token's user (its author) and inactive ones, each with a stderr line.
+// Explicit users stay, so the server still judges them.
+func prDropCopied(cands []prCand, me string) []prCand {
+	var out []prCand
+	for _, cd := range cands {
+		switch {
+		case cd.copied == nil:
+		case strings.EqualFold(cd.name, me) || strings.EqualFold(str(cd.copied, "slug"), me):
+			fmt.Fprintln(os.Stderr, "skipped "+cd.name+" (author)")
+			continue
+		case cd.copied["active"] == false:
+			fmt.Fprintln(os.Stderr, "skipped "+cd.name+" (inactive)")
+			continue
+		}
+		out = append(out, cd)
+	}
+	return out
 }
 
 func prComment(args []string) error {
@@ -1510,6 +1564,10 @@ func prReviewerSet(args []string, add bool) error {
 		group = "pr reviewer add"
 	}
 	fs, c := newFlags(group)
+	var fromPR *string
+	if add {
+		fromPR = fs.String("from-pr", "", "copy this PR's reviewers (same repo)")
+	}
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -1525,8 +1583,19 @@ func prReviewerSet(args []string, add bool) error {
 	if err != nil {
 		return err
 	}
-	cands := prMergeUsers(rest[1:], nil)
-	if len(cands) == 0 {
+	src := ""
+	if fromPR != nil && *fromPR != "" {
+		if src, err = prID(*fromPR, "PR ID"); err != nil {
+			return err
+		}
+		if src == id {
+			return usageError("--from-pr is the PR itself")
+		}
+	}
+	if len(rest) == 1 && src == "" {
+		if add {
+			return usageError(group + " needs at least one USER or --from-pr")
+		}
 		return usageError(group + " needs at least one USER")
 	}
 	base := repo{proj, slug}.base() + "/pull-requests/" + id
@@ -1537,6 +1606,18 @@ func prReviewerSet(args []string, add bool) error {
 	var pr map[string]any
 	if err := cl.Get(base, nil, &pr); err != nil {
 		return err
+	}
+	var copied []map[string]any
+	if src != "" {
+		var sp map[string]any
+		if err := cl.Get(repo{proj, slug}.base()+"/pull-requests/"+src, nil, &sp); err != nil {
+			return err
+		}
+		copied = prReviewerUsers(sp)
+	}
+	cands := prMergeUsers(rest[1:], copied)
+	if len(cands) == 0 {
+		return errors.New("PR #" + src + " has no reviewers to copy")
 	}
 	revs := prReviewerUsers(pr)
 	author := map[string]any{"name": str(pr, "author", "user", "name"), "slug": str(pr, "author", "user", "slug")}
@@ -1553,6 +1634,8 @@ func prReviewerSet(args []string, add bool) error {
 			prStep(c, u+" is the author")
 		case !add && found == nil:
 			prStep(c, u+" not a reviewer")
+		case add && cd.copied != nil && cd.copied["active"] == false:
+			prStep(c, "skipped "+u+" (inactive)")
 		case add:
 			wrote = true
 			var out map[string]any

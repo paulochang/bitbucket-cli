@@ -303,3 +303,141 @@ func TestPrMergeUsers(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+const rvSrc = prPath + "/93"
+
+func rvSrcBody(users ...map[string]any) string {
+	var revs []any
+	for _, u := range users {
+		revs = append(revs, map[string]any{"user": u, "role": "REVIEWER"})
+	}
+	b, _ := json.Marshal(map[string]any{"id": 93, "reviewers": revs})
+	return string(b)
+}
+
+func TestPrReviewerAddFromPR(t *testing.T) {
+	gone := rvUser("gone", "gone")
+	gone["active"] = false
+	noActive := map[string]any{"name": "keep", "slug": "keep"}
+	reqs, done := prSeqServer(t, map[string][]seqResp{
+		"GET " + rvPR:                    {{200, rvPRBody("me", "have")}},
+		"GET " + rvSrc:                   {{200, rvSrcBody(rvUser("have", "have"), rvUser("ME", "me"), gone, noActive, rvUser("new", "new"), rvUser("x", "x"))}},
+		"POST " + rvPR + "/participants": {rvOK("x"), rvOK("keep"), rvOK("new")},
+	})
+	defer done()
+	out, err := rvRun("add", "P/r", "9", "x", "--from-pr", "#93")
+	want := "added x\nhave already a reviewer\nME is the author\nskipped gone (inactive)\nadded keep\nadded new\n"
+	if err != nil || out != want {
+		t.Fatalf("%q %v", out, err)
+	}
+	if w := rvWrites(*reqs); len(w) != 3 {
+		t.Fatalf("%+v", w)
+	}
+	// only --from-pr, no USER
+	if _, err := rvRun("add", "P/r", "9", "--from-pr", "93"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrReviewerAddFromPREmpty(t *testing.T) {
+	reqs, done := prSeqServer(t, map[string][]seqResp{
+		"GET " + rvPR:  {{200, rvPRBody("me", "have")}},
+		"GET " + rvSrc: {{200, rvSrcBody()}},
+	})
+	defer done()
+	_, err := rvRun("add", "P/r", "9", "--from-pr", "93")
+	if err == nil || isUsage(err) || !strings.Contains(err.Error(), "PR #93 has no reviewers to copy") {
+		t.Fatalf("%v", err)
+	}
+	if w := rvWrites(*reqs); len(w) != 0 {
+		t.Fatalf("%+v", w)
+	}
+}
+
+func TestPrReviewerFromPRUsage(t *testing.T) {
+	reqs, done := prSeqServer(t, map[string][]seqResp{})
+	defer done()
+	for _, a := range [][]string{
+		{"add", "P/r", "95", "u", "--from-pr", "95"},
+		{"add", "P/r", "#95", "--from-pr", "95"},
+		{"add", "P/r", "95", "--from-pr", "#095"},
+		{"add", "P/r", "95", "--from-pr", "abc"},
+		{"add", "P/r", "95", "u", "--from-pr", "0"},
+	} {
+		if _, err := rvRun(a[0], a[1:]...); !isUsage(err) {
+			t.Errorf("%v: %v", a, err)
+		}
+	}
+	if len(*reqs) != 0 {
+		t.Fatalf("%+v", *reqs)
+	}
+}
+
+func rvCreate(args ...string) (string, error) {
+	var err error
+	out := capture(func() {
+		err = run(append([]string{"pr", "create", "P/r", "--from", "f", "--title", "T"}, args...))
+	})
+	return out, err
+}
+
+func TestPrCreateReviewersFrom(t *testing.T) {
+	gone := rvUser("gone", "gone")
+	gone["active"] = false
+	reqs, done := prSeqServer(t, map[string][]seqResp{
+		"GET " + rvSrc: {{200, rvSrcBody(rvUser("A", "a"), rvUser("alice.example", "alice.example"), gone, rvUser("c", "c"))}},
+		"GET /rest/api/1.0/projects/P/repos/r/default-branch": {{200, `{"id":"refs/heads/develop"}`}},
+		"POST " + prPath: {{200, `{"id":12}`}},
+	})
+	defer done()
+	out, err := rvCreate("--reviewer", "a", "--reviewer", "me", "--reviewers-from", "#93")
+	if err != nil || out != "created #12\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	var body map[string]any
+	json.Unmarshal([]byte(find(*reqs, "POST", prPath).body), &body)
+	var names []string
+	for _, r := range body["reviewers"].([]any) {
+		names = append(names, r.(map[string]any)["user"].(map[string]any)["name"].(string))
+	}
+	if strings.Join(names, ",") != "a,me,c" {
+		t.Fatal(names)
+	}
+	// source read comes before the default-branch read
+	var order []string
+	for _, r := range *reqs {
+		order = append(order, r.method+" "+r.path)
+	}
+	if i, j := strings.Index(strings.Join(order, "|"), rvSrc), strings.Index(strings.Join(order, "|"), "default-branch"); i < 0 || j < i {
+		t.Fatal(order)
+	}
+}
+
+func TestPrCreateReviewersFromStderr(t *testing.T) {
+	gone := rvUser("gone", "gone")
+	gone["active"] = false
+	_, done := prSeqServer(t, map[string][]seqResp{
+		"GET " + rvSrc: {{200, rvSrcBody(rvUser("Alice.Example", "x"), gone)}},
+		"GET /rest/api/1.0/projects/P/repos/r/default-branch": {{200, `{"id":"refs/heads/develop"}`}},
+		"POST " + prPath: {{200, `{"id":12}`}},
+	})
+	defer done()
+	var err error
+	_, errOut := captureBoth(func() { _, err = rvCreate("--reviewers-from", "93") })
+	if err != nil || errOut != "skipped Alice.Example (author)\nskipped gone (inactive)\n" {
+		t.Fatalf("%q %v", errOut, err)
+	}
+}
+
+func TestPrCreateReviewersFromBadID(t *testing.T) {
+	reqs, done := prSeqServer(t, map[string][]seqResp{})
+	defer done()
+	for _, v := range []string{"abc", "0", "-3"} {
+		if _, err := rvCreate("--reviewers-from", v); !isUsage(err) {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	if len(*reqs) != 0 {
+		t.Fatalf("%+v", *reqs)
+	}
+}
