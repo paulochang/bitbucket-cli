@@ -16,7 +16,7 @@ import (
 )
 
 func init() {
-	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH] | --role author|reviewer|participant [--state S]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE; --role = dashboard across repos (no repo arg; adds REPO column)
+	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH | --from BRANCH] | --role author|reviewer|participant [--state S]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE; --at = target branch, --from = source branch; --role = dashboard across repos (no repo arg; adds REPO column)
 pr view [PROJ/repo] ID                   key: value lines (incl. merge status), then description
 pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context)
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
@@ -173,6 +173,7 @@ func prList(args []string) error {
 	state := fs.String("state", "OPEN", "OPEN|MERGED|DECLINED|ALL")
 	author := fs.String("author", "", "filter by author username")
 	at := fs.String("at", "", "target branch")
+	from := fs.String("from", "", "source branch")
 	role := fs.String("role", "", "author|reviewer|participant: your PRs across all repos (dashboard)")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -182,6 +183,9 @@ func prList(args []string) error {
 	if *state != "OPEN" && *state != "MERGED" && *state != "DECLINED" && *state != "ALL" {
 		return usageError("--state must be OPEN, MERGED, DECLINED or ALL")
 	}
+	if *from != "" && *at != "" {
+		return usageError("--from and --at can't be combined")
+	}
 	var path string
 	q := url.Values{}
 	dash := *role != ""
@@ -190,8 +194,8 @@ func prList(args []string) error {
 		if r != "AUTHOR" && r != "REVIEWER" && r != "PARTICIPANT" {
 			return usageError("--role must be author, reviewer or participant")
 		}
-		if len(pos) > 0 || *author != "" || *at != "" {
-			return usageError("--role (dashboard) takes no repo, --author or --at")
+		if len(pos) > 0 || *author != "" || *at != "" || *from != "" {
+			return usageError("--role (dashboard) takes no repo, --author, --at or --from")
 		}
 		path = client.API + "/dashboard/pull-requests"
 		q.Set("role", r)
@@ -217,6 +221,13 @@ func prList(args []string) error {
 				*at = "refs/heads/" + *at
 			}
 			q.Set("at", *at)
+		}
+		if *from != "" {
+			if !strings.HasPrefix(*from, "refs/") {
+				*from = "refs/heads/" + *from
+			}
+			q.Set("at", *from)
+			q.Set("direction", "OUTGOING")
 		}
 	}
 	cl, err := c.client()

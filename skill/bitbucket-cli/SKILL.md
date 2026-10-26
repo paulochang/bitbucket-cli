@@ -39,7 +39,7 @@ Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds th
 | `bbs me` / `bbs serverinfo` | `me` is the auth check (an expired or revoked token reports `treated as anonymous`); `serverinfo` also works anonymously, so it only proves connectivity |
 | `bbs project list [--filter T]` / `bbs repo list [--project P] [--filter T]` | Discovery (many repos: filter) |
 | `bbs repo view [R]` | Default branch, clone URLs, flags |
-| `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column) |
+| `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH \| --from BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column); `--at` = target branch, `--from` = source branch |
 | `bbs pr list --role author\|reviewer\|participant [--state S]` | Dashboard across all repos (adds REPO column, no repo arg) |
 | `bbs pr view [R] ID` | `key: value` lines incl. reviewers and merge status (`merge: blocked conflicted`, from canMerge/conflicted/vetoes), then description |
 | `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list (renames `MOVE new (from old)`) / commits (same columns as `commit list`, first message line only). Unlike other lists, both default to all rows (`--limit 0`) |
@@ -108,7 +108,7 @@ Same reviewers as PR N (only when the user asked): `pr reviewer add [R] ID --fro
 
 Retitle or retarget a PR (only when the user asked): `pr edit [R] ID --title T` (or `--description-file -`, `--to BRANCH`, `--draft`/`--ready`), then `pr view [R] ID` to check.
 
-Finding a PR by its source branch: `--at` on `pr list` is the target branch. Until a source filter exists, use `pr list [R] --state OPEN --limit 0 | grep BRANCH`; without `--limit 0` only the newest 25 are searched.
+Finding a PR by its source branch: `pr list [R] --from BRANCH --state ALL` (`--at` is the target branch; the two can't be combined). Add `--limit 0` if the branch may have more than 25 PRs.
 
 Exploring an unknown repo: `repo view` → `file ls` → `file find` → `search` → `file cat --lines`.
 

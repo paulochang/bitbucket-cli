@@ -532,6 +532,20 @@ func TestLivePullRequests(t *testing.T) {
 			}
 		}
 	})
+	t.Run("pr list --from finds the fixture by source branch", func(t *testing.T) {
+		from := liveKV(ok(t, "pr", "view", f.repo, f.pr))["from"]
+		if from == "" {
+			t.Skip("fixture PR has no source branch")
+		}
+		rows, _ := table(t, ok(t, "pr", "list", f.repo, "--from", from, "--state", "ALL", "--limit", "0"), "ID", "AUTHOR", "STATE", "FROM>TO", "REVIEW", "UPDATED", "TITLE")
+		found := false
+		for _, r := range rows {
+			found = found || r[0] == f.pr
+		}
+		if !found {
+			t.Errorf("PR %s not among the %d PRs from %s", f.pr, len(rows), from)
+		}
+	})
 	t.Run("pr list --limit 1 more-hint", func(t *testing.T) {
 		out := ok(t, "pr", "list", f.repo, "--state", "ALL", "--limit", "1")
 		ls := lines(out)
