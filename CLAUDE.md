@@ -27,7 +27,7 @@ To try a command against the server, source the env by absolute path and don't `
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it. Never run `pr create|comment|comment edit|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` as a test (`pr comment view` is the one read in that group). Write commands are tested with httptest only.
+- **Treat the live server as production.** Only run read commands against it. Never run `pr create|edit|comment|comment edit|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` as a test (`pr comment view` is the one read in that group). Write commands are tested with httptest only.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index

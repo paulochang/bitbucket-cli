@@ -15,6 +15,9 @@ var liveDenied = map[string]bool{
 	// pr reviewer add|remove. The value of --role is skipped by liveRefused, so
 	// the read-only `pr list --role reviewer` stays allowed.
 	"reviewer": true,
+	// pr edit. Like "task", a bare argv token "edit" is refused too (a live
+	// search for the word "edit" would be; the default BBS_LIVE_SEARCH is unaffected).
+	"edit": true,
 }
 
 // liveRefused reports whether the live suite must refuse to run args: any token
@@ -47,6 +50,7 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "comment", "P/r", "9", "--body", "x"}, true},
 		{[]string{"pr", "comment"}, true},
 		{[]string{"pr", "comment", "edit", "P/r", "9", "5"}, true},
+		{[]string{"pr", "edit", "P/r", "9", "--title", "x"}, true},
 		{[]string{"pr", "thread", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "task", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "reviewer", "add", "P/r", "9", "u"}, true},

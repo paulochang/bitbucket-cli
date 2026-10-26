@@ -23,6 +23,7 @@ pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a));
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft]   (write)
+pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)", or "#N unchanged" without a request; reviewers: use pr reviewer   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
@@ -39,7 +40,7 @@ func prMain(args []string) error {
 	return dispatch("pr", subs{
 		"list": prList, "view": prView, "diff": prDiff, "changes": prChanges,
 		"comments": prComments, "commits": prCommits,
-		"create": prCreate,
+		"create": prCreate, "edit": prEdit,
 		"comment": func(a []string) error {
 			return dispatchOr("pr comment", subs{"view": prCommentView, "edit": prCommentEdit}, prComment, a)
 		},
@@ -869,6 +870,105 @@ func prCreate(args []string) error {
 		href = str(l[0], "href")
 	}
 	return prDone(c, strings.TrimSpace("created #"+str(out, "id")+" "+href), out)
+}
+
+// prEdit changes the title, description, target branch or draft state of a PR.
+// The PUT carries {version, title, description, reviewers} as read (reviewers by
+// name only), plus toRef/draft only when asked; it is skipped when nothing differs.
+func prEdit(args []string) error {
+	fs, c := newFlags("pr edit")
+	title := fs.String("title", "", "new title")
+	desc := fs.String("description", "", "new description")
+	descFile := fs.String("description-file", "", "read the description from a file (- for stdin)")
+	to := fs.String("to", "", "new target branch")
+	draft := fs.Bool("draft", false, "make it a draft")
+	ready := fs.Bool("ready", false, "make it ready for review")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base, id, err := prWhich(pos)
+	if err != nil {
+		return err
+	}
+	titleSet := false
+	fs.Visit(func(f *flag.Flag) { titleSet = titleSet || f.Name == "title" })
+	if titleSet && *title == "" {
+		return usageError("--title can't be empty")
+	}
+	if *draft && *ready {
+		return usageError("--draft and --ready are mutually exclusive")
+	}
+	description, err := readBody(*desc, *descFile, "--description", "--description-file", "")
+	if err != nil {
+		return err
+	}
+	if !titleSet && description == "" && *to == "" && !*draft && !*ready {
+		return usageError("pr edit needs --title, --description, --description-file, --to, --draft or --ready")
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var pr map[string]any
+	if err := cl.Get(base, nil, &pr); err != nil {
+		return err
+	}
+	v, ok := num(pr, "version")
+	if !ok {
+		return fmt.Errorf("PR #%s has no version in the server's answer; can't edit it safely", id)
+	}
+	body := map[string]any{"version": v, "title": str2(pr, "title")}
+	if d, ok := pr["description"].(string); ok {
+		body["description"] = d
+	}
+	rs := []any{}
+	for _, r := range prSlice(pr, "reviewers") {
+		if n := str(r, "user", "name"); n != "" {
+			rs = append(rs, map[string]any{"user": map[string]any{"name": n}})
+		}
+	}
+	body["reviewers"] = rs
+	changed := false
+	if titleSet && *title != str2(pr, "title") {
+		body["title"] = *title
+		changed = true
+	}
+	if description != "" && description != str2(pr, "description") {
+		body["description"] = description
+		changed = true
+	}
+	if *to != "" && prBranch(*to) != str(prMap(pr, "toRef"), "id") {
+		rp := prMap(prMap(pr, "toRef"), "repository")
+		body["toRef"] = map[string]any{"id": prBranch(*to), "repository": map[string]any{
+			"slug": str(rp, "slug"), "project": map[string]any{"key": str(rp, "project", "key")}}}
+		changed = true
+	}
+	cur, _ := pr["draft"].(bool)
+	if (*draft && !cur) || (*ready && cur) {
+		body["draft"] = *draft
+		changed = true
+	}
+	if !changed {
+		return prDone(c, "#"+id+" unchanged", pr)
+	}
+	var out map[string]any
+	if err := cl.Put(base, body, &out); err != nil {
+		// Only a stale version is ours to explain; the other 409s (duplicate
+		// target, nothing to merge, reviewer can't be added) keep the server's text.
+		var ae *client.Error
+		if errors.As(err, &ae) && ae.Status == 409 {
+			for _, s := range append(append([]string{}, ae.Exceptions...), ae.Messages...) {
+				l := strings.ToLower(s)
+				if strings.Contains(l, "out of date") || strings.Contains(l, "outofdate") {
+					return prWrapErr("PR #"+id+" changed since it was read; run again", err)
+				}
+			}
+		}
+		return err
+	}
+	nv, _ := num(out, "version")
+	return prDone(c, "edited #"+id+" (version "+strconv.FormatFloat(nv, 'f', -1, 64)+")", out)
 }
 
 // prHasCopied reports whether any candidate came from a source PR.
