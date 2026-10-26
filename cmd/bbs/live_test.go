@@ -556,7 +556,10 @@ func TestLivePullRequests(t *testing.T) {
 	})
 	t.Run("pr view", func(t *testing.T) {
 		m := liveKV(ok(t, "pr", "view", f.repo, f.pr))
-		needKeys(t, m, "pr", "title", "state", "author", "from", "to", "created", "updated")
+		needKeys(t, m, "pr", "title", "state", "author", "from", "head", "to", "created", "updated")
+		if !reHash.MatchString(m["head"]) {
+			t.Errorf("head = %q, want 11 hex chars", m["head"])
+		}
 		if m["pr"] != f.pr {
 			t.Errorf("pr = %q", m["pr"])
 		}

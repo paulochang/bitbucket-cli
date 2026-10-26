@@ -316,7 +316,7 @@ func prView(args []string) error {
 	}
 	kv("pr", str(pr, "id"), "title", str(pr, "title"), "state", state,
 		"author", str(pr, "author", "user", "name"),
-		"from", prRef(pr, "fromRef"), "to", prRef(pr, "toRef"),
+		"from", prRef(pr, "fromRef"), "head", short(str(pr, "fromRef", "latestCommit")), "to", prRef(pr, "toRef"),
 		"created", day(prMillis(pr, "createdDate")), "updated", day(prMillis(pr, "updatedDate")),
 		"reviewers", strings.Join(revs, ","))
 	if merge != nil {
