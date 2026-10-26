@@ -12,6 +12,9 @@ var liveDenied = map[string]bool{
 	// for the bare word "task" would be refused (the default BBS_LIVE_SEARCH,
 	// PimRestApiImpl, is unaffected).
 	"task": true,
+	// pr reviewer add|remove. The value of --role is skipped by liveRefused, so
+	// the read-only `pr list --role reviewer` stays allowed.
+	"reviewer": true,
 }
 
 // liveRefused reports whether the live suite must refuse to run args: any token
@@ -20,7 +23,12 @@ func liveRefused(args []string) bool {
 	if len(args) >= 3 && args[0] == "pr" && args[1] == "comment" && args[2] == "view" {
 		args = args[3:]
 	}
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--role" || a == "-role" { // its value (author|reviewer|participant) is not a subcommand
+			i++
+			continue
+		}
 		if liveDenied[a] {
 			return true
 		}
@@ -41,6 +49,11 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "comment", "edit", "P/r", "9", "5"}, true},
 		{[]string{"pr", "thread", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "task", "resolve", "P/r", "9", "5"}, true},
+		{[]string{"pr", "reviewer", "add", "P/r", "9", "u"}, true},
+		{[]string{"pr", "reviewer", "remove", "P/r", "9", "u"}, true},
+		{[]string{"pr", "list", "--role", "reviewer"}, false},
+		{[]string{"pr", "list", "--role=reviewer"}, false},
+		{[]string{"pr", "list", "-role", "reviewer", "--state", "ALL"}, false},
 		{[]string{"pr", "merge", "P/r", "9"}, true},
 		{[]string{"pr", "comment", "view", "comment"}, true},
 	} {

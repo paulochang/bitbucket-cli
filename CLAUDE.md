@@ -27,7 +27,7 @@ To try a command against the server, source the env by absolute path and don't `
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it. Never run `pr create|comment|comment edit|thread|task|approve|unapprove|needs-work|merge|decline` as a test (`pr comment view` is the one read in that group). Write commands are tested with httptest only.
+- **Treat the live server as production.** Only run read commands against it. Never run `pr create|comment|comment edit|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` as a test (`pr comment view` is the one read in that group). Write commands are tested with httptest only.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index
@@ -42,7 +42,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 - **Command registry (`cmd/bbs/main.go`):**
   - Each command file (`core.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `search.go`, `log.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
   - `main.go` builds the top-level and per-group help from that registry, so adding a command never touches `main.go`. `usage` is the help text, so keep it accurate.
-  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`; `dispatchOr` adds a default handler for a command that is also a group (`pr comment` runs `prComment` unless the first word is `view`/`edit`). Nested groups (`pr thread`, `pr task`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
+  - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`; `dispatchOr` adds a default handler for a command that is also a group (`pr comment` runs `prComment` unless the first word is `view`/`edit`). Nested groups (`pr thread`, `pr task`, `pr reviewer`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
 - **Per-command plumbing (`cmd/bbs/util.go`):**
   - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`.
   - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error.

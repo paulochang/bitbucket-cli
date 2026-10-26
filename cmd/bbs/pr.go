@@ -28,6 +28,8 @@ pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date ver
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
 pr task reopen|resolve [PROJ/repo] ID TASK_ID   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id", or "#id already open|resolved" without a request; refuses a comment that is not a task (use pr thread)   (write)
+pr reviewer add [PROJ/repo] ID USER...   add reviewers (no PR version needed); prints "added USER", or "USER already a reviewer" / "USER is the author" without a request; one failing user doesn't stop the rest (exit 1 at the end)   (write)
+pr reviewer remove [PROJ/repo] ID USER...   prints "removed USER", or "USER not a reviewer" without a request; the user stays a participant   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
 pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
 pr decline [PROJ/repo] ID                (write)`, run: prMain})
@@ -53,6 +55,12 @@ func prMain(args []string) error {
 				"resolve": func(a []string) error { return prTaskSet(a, "RESOLVED") },
 			}, a)
 		},
+		"reviewer": func(a []string) error {
+			return dispatch("pr reviewer", subs{
+				"add":    func(a []string) error { return prReviewerSet(a, true) },
+				"remove": func(a []string) error { return prReviewerSet(a, false) },
+			}, a)
+		},
 		"approve":    func(a []string) error { return prReview("approve", "APPROVED", "approved", a) },
 		"unapprove":  func(a []string) error { return prReview("unapprove", "UNAPPROVED", "unapproved", a) },
 		"needs-work": func(a []string) error { return prReview("needs-work", "NEEDS_WORK", "needs-work", a) },
@@ -67,6 +75,17 @@ type prMulti []string
 func (m *prMulti) String() string     { return strings.Join(*m, ",") }
 func (m *prMulti) Set(v string) error { *m = append(*m, v); return nil }
 
+// prID parses a PR or comment id ("#" allowed, above zero) and returns it
+// canonical ("010" and "+10" are 10): ids are compared with the server's.
+// label names the id in the usage error.
+func prID(s, label string) (string, error) {
+	n, e := strconv.Atoi(strings.TrimPrefix(s, "#"))
+	if e != nil || n <= 0 {
+		return "", usageError("invalid " + label + " " + s)
+	}
+	return strconv.Itoa(n), nil
+}
+
 // prWhich parses repo + PR id from positionals.
 func prWhich(pos []string) (base, id string, err error) {
 	proj, slug, rest, err := repoArg(pos)
@@ -76,30 +95,25 @@ func prWhich(pos []string) (base, id string, err error) {
 	if len(rest) != 1 {
 		return "", "", usageError("expected exactly one PR ID")
 	}
-	n, e := strconv.Atoi(strings.TrimPrefix(rest[0], "#"))
-	if e != nil || n <= 0 {
-		return "", "", usageError("invalid PR ID " + rest[0])
+	if id, err = prID(rest[0], "PR ID"); err != nil {
+		return "", "", err
 	}
-	id = strconv.Itoa(n) // canonical: "010" and "+10" are 10
 	return repo{proj, slug}.base() + "/pull-requests/" + id, id, nil
 }
 
 // prWhich2 parses repo, PR id and comment id from positionals. Both ids come
-// back canonical (strconv.Itoa), because they are compared with the server's.
+// back canonical, because they are compared with the server's.
 func prWhich2(pos []string) (base, id, cid string, err error) {
 	proj, slug, rest, err := repoArgN(pos, 2)
 	if err != nil {
 		return "", "", "", err
 	}
-	n, e := strconv.Atoi(strings.TrimPrefix(rest[0], "#"))
-	if e != nil || n <= 0 {
-		return "", "", "", usageError("invalid PR ID " + rest[0])
+	if id, err = prID(rest[0], "PR ID"); err != nil {
+		return "", "", "", err
 	}
-	m, e := strconv.Atoi(strings.TrimPrefix(rest[1], "#"))
-	if e != nil || m <= 0 {
-		return "", "", "", usageError("invalid comment ID " + rest[1])
+	if cid, err = prID(rest[1], "comment ID"); err != nil {
+		return "", "", "", err
 	}
-	id, cid = strconv.Itoa(n), strconv.Itoa(m)
 	return repo{proj, slug}.base() + "/pull-requests/" + id, id, cid, nil
 }
 
@@ -1415,6 +1429,190 @@ func prReview(name, status, past string, args []string) error {
 		return err
 	}
 	return prDone(c, past+" #"+id, out)
+}
+
+// ---- reviewers ----
+
+// prCand is one user to add: the name to send, and copied, the user map of a
+// source PR's reviewer (nil for a user typed on the command line).
+type prCand struct {
+	name   string
+	copied map[string]any
+}
+
+// prReviewerUsers returns the user maps of the PR's reviewers[].
+func prReviewerUsers(pr map[string]any) []map[string]any {
+	var us []map[string]any
+	for _, r := range prSlice(pr, "reviewers") {
+		if u, ok := r["user"].(map[string]any); ok {
+			us = append(us, u)
+		}
+	}
+	return us
+}
+
+// prFindUser returns the user whose name or slug is u, ignoring case, or nil.
+func prFindUser(users []map[string]any, u string) map[string]any {
+	for _, x := range users {
+		if strings.EqualFold(str(x, "name"), u) || strings.EqualFold(str(x, "slug"), u) {
+			return x
+		}
+	}
+	return nil
+}
+
+// prMergeUsers lists the explicit users, then the copied ones, dropping
+// repeats (ignoring case) and copied users without a name.
+func prMergeUsers(explicit []string, copied []map[string]any) []prCand {
+	var out []prCand
+	seen := map[string]bool{}
+	add := func(name string, cp map[string]any) {
+		if k := strings.ToLower(name); name != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, prCand{name, cp})
+		}
+	}
+	for _, u := range explicit {
+		add(u, nil)
+	}
+	for _, u := range copied {
+		add(str(u, "name"), u)
+	}
+	return out
+}
+
+// prReviewerErr is the per-user text of a failed write. A 404 without a JSON
+// message would read "PR N not found" through client.Error, but the PR was just
+// read, so it means the user.
+func prReviewerErr(u string, err error) string {
+	var ae *client.Error
+	if errors.As(err, &ae) {
+		if len(ae.Messages) > 0 {
+			return u + ": " + strings.Join(ae.Messages, "; ")
+		}
+		if ae.Status == 404 {
+			return u + ": not found (no such user?)"
+		}
+	}
+	return u + ": " + err.Error()
+}
+
+// prReviewerSet is pr reviewer add (add=true) and remove. It reads the PR once,
+// decides every user locally (already a reviewer, the author, not a reviewer),
+// then sends the writes one at a time: POST .../participants {user, role} or
+// DELETE .../participants/{slug}, with the slug taken from reviewers[]. A failing
+// user is reported at the end and does not stop the rest. Under --json/--raw the
+// per-user lines go to stderr and stdout is the PR's reviewers, read again after
+// a write (a removed user stays a participant, so reviewers[] is the answer).
+func prReviewerSet(args []string, add bool) error {
+	group := "pr reviewer remove"
+	if add {
+		group = "pr reviewer add"
+	}
+	fs, c := newFlags(group)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	proj, slug, rest, err := repoArg(pos)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		return usageError("expected a PR ID")
+	}
+	id, err := prID(rest[0], "PR ID")
+	if err != nil {
+		return err
+	}
+	cands := prMergeUsers(rest[1:], nil)
+	if len(cands) == 0 {
+		return usageError(group + " needs at least one USER")
+	}
+	base := repo{proj, slug}.base() + "/pull-requests/" + id
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var pr map[string]any
+	if err := cl.Get(base, nil, &pr); err != nil {
+		return err
+	}
+	revs := prReviewerUsers(pr)
+	author := map[string]any{"name": str(pr, "author", "user", "name"), "slug": str(pr, "author", "user", "slug")}
+	var errs []error
+	var fails []string
+	wrote := false
+	for _, cd := range cands {
+		u := cd.name
+		found := prFindUser(revs, u)
+		switch {
+		case add && found != nil:
+			prStep(c, u+" already a reviewer")
+		case add && prFindUser([]map[string]any{author}, u) != nil:
+			prStep(c, u+" is the author")
+		case !add && found == nil:
+			prStep(c, u+" not a reviewer")
+		case add:
+			wrote = true
+			var out map[string]any
+			body := map[string]any{"user": map[string]any{"name": u}, "role": "REVIEWER"}
+			if err := cl.Post(base+"/participants", body, &out); err != nil {
+				errs = append(errs, err)
+				fails = append(fails, prReviewerErr(u, err))
+				continue
+			}
+			nu, _ := out["user"].(map[string]any)
+			if nu == nil {
+				nu = map[string]any{"name": u}
+			}
+			revs = append(revs, nu)
+			prStep(c, "added "+u)
+		default:
+			wrote = true
+			key := str(found, "slug")
+			if key == "" {
+				key = str(found, "name")
+			}
+			if err := cl.Delete(base+"/participants/"+url.PathEscape(key), nil, nil); err != nil {
+				errs = append(errs, err)
+				fails = append(fails, prReviewerErr(u, err))
+				continue
+			}
+			for i, x := range revs {
+				if x["name"] == found["name"] && x["slug"] == found["slug"] {
+					revs = append(revs[:i:i], revs[i+1:]...)
+					break
+				}
+			}
+			prStep(c, "removed "+u)
+		}
+	}
+	var rerr error
+	if c.json {
+		after := pr
+		if wrote {
+			after = nil
+			rerr = cl.Get(base, nil, &after)
+		}
+		if rerr == nil {
+			list, _ := after["reviewers"].([]any)
+			if list == nil {
+				list = []any{}
+			}
+			if err := c.printJSON(list); err != nil {
+				return err
+			}
+		}
+	}
+	if len(errs) > 0 {
+		msg := "reviewer changes failed: " + strings.Join(fails, "; ")
+		if rerr != nil {
+			msg += "; reading the reviewers again failed: " + rerr.Error()
+		}
+		return prWrapErr(msg, errors.Join(errs...))
+	}
+	return rerr
 }
 
 // prVersion fetches the PR's current version for optimistic locking.

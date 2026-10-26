@@ -5,7 +5,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 ## PURPOSE
 `bbs` is a token-efficient CLI for a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git), built mainly for AI agents.
 - Most of its commands are reads: PRs, diffs, comments, files, code search, commits, branches and build status.
-- It also has a few write commands (pr create/comment/comment edit/thread reopen|resolve/task reopen|resolve/approve/unapprove/needs-work/merge/decline). An agent may run these only after the user explicitly asks.
+- It also has a few write commands (pr create/comment/comment edit/thread reopen|resolve/task reopen|resolve/reviewer add|remove/approve/unapprove/needs-work/merge/decline). An agent may run these only after the user explicitly asks.
 - The companion skill is `~/.claude/skills/bitbucket-cli/SKILL.md`.
 - Its conventions come from the sibling project `jira-cli` (Jira Server 9.17.4).
 
@@ -107,7 +107,8 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - `pr changes`, `commit view` and `compare` share `printChanges`: renames read `MOVE new (from old)`.
   - Exit code 1 means an API error; 2 means a usage error.
   - `merge` and `decline` fetch the PR's version first. Reviews use `PUT /participants/{slug}`, with the slug looked up as in STACK.
-  - Every write prints one confirmation line.
+  - Every write prints one confirmation line per action (per user for `pr reviewer`).
+  - `pr reviewer add|remove` (`prReviewerSet`): `POST .../pull-requests/{id}/participants` with `{"user":{"name"},"role":"REVIEWER"}`, and `DELETE .../participants/{slug}` (escaped like `prReview`), per the 8.19 swagger. Neither needs the PR version. The slug comes from the PR's own `reviewers[]` (name and slug both match, ignoring case), so `remove` needs no `/users` lookup. A removed reviewer stays a participant, so "not a reviewer" means "not in `reviewers[]`". Decisions are local and made first, before any request: already a reviewer, the author (`USER is the author`, no error) and, for remove, not a reviewer are lines without a request. After each POST the response's `user` joins the local list and after a DELETE the user leaves it, so a user typed twice by name and slug is a no-op the second time. Writes go one at a time and one failing user does not stop the rest: the lines of the others are already printed, and the end is `prWrapErr("reviewer changes failed: u1: m1; u2: m2", errors.Join(errs...))`, so `errors.As` still finds the first `*client.Error` (the usage log records `api` with its status). A 404 with no JSON message becomes `u: not found (no such user?)`, because the bare HTML 404 would read `PR N not found` through `notFound`; a JSON message is kept. Under `--json`/`--raw` the lines go to stderr and stdout is the PR's `reviewers` (the POST returns a participant and the DELETE nothing), read again after a write and taken from the first read when nothing was written; a missing `reviewers` is `[]` also under `--raw`. **Assumed, not verified live (a write would change shared data): the DELETE itself and its 204, and the server's answer for an unknown user, the author and a merged or declined PR.**
   - Free-text bodies (`pr comment --body-file`, `pr create --description-file`) go through `readBody`: `-` reads stdin, and exactly one trailing `\n` or `\r\n` is stripped (what editors and heredocs append) and nothing else, so a deliberate second newline survives. Inline values are sent as given. Both flags, neither when required (`readBody`'s `need` names the command: `pr comment needs --body or --body-file`), or an empty file or stdin is a usage error; a read failure is a plain error (exit 1). An empty inline `--description` is still treated as absent.
 - **Usage log:**
   - `main()` works out the exit code and a kind, calls `logRun`, then exits. Kinds: `unknown` (unknown command or subcommand; a bare `bbs` too, checked before the `usageError` test because `errNoCommand` is one), `usage`, `api` (with the HTTP status) and `error`. Failed runs are always logged; `BBS_LOG=all` adds successes and `-h`, `BBS_LOG=off` disables it.
@@ -120,6 +121,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 
 ## TRADEOFFS
 - **Usage log:** a local file only. Nothing is sent anywhere, and there is no telemetry. The cost is that argv and cwd are on disk (0600, free-text flags redacted); search terms and paths are kept because they are what makes the log useful.
+- **Live guard and `--role`:** `liveRefused` refuses any argv token that is a denied write subcommand, including `reviewer`; it skips the value of `--role`, so the read-only `pr list --role reviewer` stays allowed (`--role=reviewer` is one token and was never refused).
 - **Write commands:** they are tested only with httptest, never against the live server, to keep the live server safe.
 - **Tests:**
   - Unit tests (`go test ./...`) use `httptest` fakes and need no network.
