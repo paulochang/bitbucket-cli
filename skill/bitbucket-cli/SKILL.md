@@ -6,25 +6,24 @@ description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucke
 # bbs CLI (Bitbucket Data Center 8.19.29, REST 1.0)
 
 Source: `/path/to/bitbucket-cli`. Reinstall after code changes with `go install ./cmd/bbs` (installs to `~/go/bin`, which is on PATH). This skill file lives in the repo at `skill/bitbucket-cli/` and `~/.claude/skills/bitbucket-cli` is a symlink to it, so edit it there and commit.
-Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live read-only suite: `set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 15s; it refuses write subcommands, so it leaves nothing on the server). If the repo token is rejected, run it with the fallback token below. If its fixtures change, override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
+Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live read-only suite, with `BITBUCKET_URL` and `BITBUCKET_TOKEN` set (see Configuration): `BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 15s; it refuses write subcommands, so it leaves nothing on the server). If its fixtures change, override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
 ## Configuration
 
-The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Bearer, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE`, `BITBUCKET_CONFIG`; `BBS_LOG` and `BBS_LOG_FILE` control the usage log) or `~/.config/bitbucket-cli/config.json`. It does **not** load `.env` itself. Each Bash call is a fresh shell, so load the `.env` inline by absolute path, **without `cd`**: the working directory decides which repo is inferred.
+The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Bearer, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE`, `BITBUCKET_CONFIG`; `BBS_LOG` and `BBS_LOG_FILE` control the usage log) or `~/.config/bitbucket-cli/config.json`; a set env var wins over the file. It never loads a dotenv file itself. The two that matter:
+
+| Variable | Holds |
+|---|---|
+| `BITBUCKET_URL` | server base URL, e.g. `https://bitbucket.example.com/git` |
+| `BITBUCKET_TOKEN` | HTTP access token (Profile → Manage account → HTTP access tokens) |
+
+Provide them the way your machine provides secrets. A missing token makes every network command fail with a missing-token error. Run `bbs` from the directory whose repo it should infer, and **don't `cd` away** to load credentials: the working directory decides which repo is inferred.
 
 ```bash
-set -a && . /path/to/bitbucket-cli/.env && set +a && bbs pr view 9
+bbs pr view 9
 ```
 
-If that fails with `token rejected (expired or revoked?)` or a missing token, fall back to the 1Password secure note `Vault/notes-env`, through the Notes vault env file that references it (it has `BITBUCKET_URL` and `BITBUCKET_TOKEN`; check with `envkeys has BITBUCKET_TOKEN -f /path/to/notes/.env`). Single quotes, so the inner shell sees the injected values:
-
-```bash
-op run --env-file=/path/to/notes/.env -- sh -c 'bbs pr view ACME/acme-site 9'
-```
-
-`op run` masks the values in output; never print the note's fields directly.
-
-Never print, cat, grep or `Read` the `.env` file (a hook blocks it): it holds the PAT and other secrets. Never dump the environment (`env`, `printenv`) after sourcing it. The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~/.config/bitbucket-cli/cache.json` only after a probe succeeds, so a run with the VPN down caches nothing. Redirects to another host are ignored. `BITBUCKET_INSECURE` takes any Go bool (`1`/`true`/`0`/`false`...); an explicit false overrides `insecure: true` in the config file.
+Never print the token or dump the environment (`env`, `printenv`). The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~/.config/bitbucket-cli/cache.json` only after a probe succeeds, so a run with the VPN down caches nothing. Redirects to another host are ignored. `BITBUCKET_INSECURE` takes any Go bool (`1`/`true`/`0`/`false`...); an explicit false overrides `insecure: true` in the config file.
 
 ## Repo argument
 
@@ -121,7 +120,7 @@ Every failed run (exit 1 or 2) is appended as one JSON line to `bbs.log`, next t
 
 These change the shared server: `pr create`, `pr edit`, `pr comment` (including `pr comment edit` and `pr comment delete`), `pr thread` (reopen, resolve), `pr task` (reopen, resolve), `pr reviewer` (add, remove), `pr approve`, `pr unapprove`, `pr needs-work`, `pr merge`, `pr decline`. Run them only when the user explicitly asked for that specific action on that specific PR, and confirm first if in doubt. A request to "review", "look at" or "list" is never authorisation. Never run them as a test.
 
-Bodies with shell-special characters (backticks, `$`, quotes, `<x>`): pass `pr comment --body-file PATH` or `pr create --description-file PATH` instead of `--body`/`--description`, and use `-` to read stdin, e.g. `bbs pr comment PROJ/repo 9 --body-file - <<'EOF'` with a quoted heredoc, or a file written first when the command runs inside `op run -- sh -c '...'`. The text is sent unchanged except for one trailing newline, which is stripped. Giving both the inline and the file flag, or an empty file, is a usage error (exit 2); an unreadable file is exit 1.
+Bodies with shell-special characters (backticks, `$`, quotes, `<x>`): pass `pr comment --body-file PATH` or `pr create --description-file PATH` instead of `--body`/`--description`, and use `-` to read stdin, e.g. `bbs pr comment PROJ/repo 9 --body-file - <<'EOF'` with a quoted heredoc, or a file written first when the command runs inside a `sh -c '...'` wrapper. The text is sent unchanged except for one trailing newline, which is stripped. Giving both the inline and the file flag, or an empty file, is a usage error (exit 2); an unreadable file is exit 1.
 
 ## Bitbucket Server specifics
 
@@ -133,7 +132,6 @@ Bodies with shell-special characters (backticks, `$`, quotes, `<x>`): pass `pr c
 - `bbs pr` has no `activities` or `update`: use `pr comments --all`, `pr edit`, and `pr view --raw` for the raw PR JSON.
 - In a worktree whose `origin` isn't the target repo, pass `PROJ/repo` explicitly.
 - A ```suggestion fence in `--body-file` works as plain markdown; check it with `pr comment view`. There is no `--suggest` flag.
-- Piping `bbs` output through `head` inside an `op run ... sh -c` wrapper trips the env-guard hook: load the token by sourcing instead, or drop the pipe.
 - `pr view` has no comment/task counts (the single-PR endpoint doesn't return them); use `pr comments`.
 
 ## Known gaps

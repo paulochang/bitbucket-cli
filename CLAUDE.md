@@ -13,16 +13,14 @@ go test ./...                                               # unit tests, httpte
 go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
 go install ./cmd/bbs                                        # reinstall ~/go/bin/bbs (on PATH) after any change
 
-# Live read-only suite against the real server (about 15s). -count=1 skips cached results.
-set -a && . ./.env && set +a && BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
-# If the repo token is rejected (401), use the 1Password note Vault/notes-env instead:
-op run --env-file=/path/to/notes/.env -- sh -c 'BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/'
+# Live read-only suite against the real server (about 15s); needs BITBUCKET_URL and BITBUCKET_TOKEN set.
+# -count=1 skips cached results.
+BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
 ```
 
 The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
-To try a command against the server, source the env by absolute path and don't `cd`: the working directory decides which repo is inferred.
-`set -a && . /path/to/bitbucket-cli/.env && set +a && bbs pr view ACME/acme-site 4711`
+To try a command against the server, `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and `BITBUCKET_TOKEN` (HTTP access token) must be in the environment, provided however the machine provides secrets. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
 
 ## Hard rules
 
