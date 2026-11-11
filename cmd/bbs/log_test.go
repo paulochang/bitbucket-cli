@@ -304,4 +304,8 @@ func TestLogHelp(t *testing.T) {
 	if !strings.HasPrefix(out, "log ") || !strings.Contains(out, "--group") {
 		t.Errorf("%q", out)
 	}
+	// the usage line lists every kind --kind accepts
+	if line := strings.SplitN(out, "\n", 2)[0]; !strings.Contains(line, "--kind "+strings.Join(logKinds, "|")) {
+		t.Errorf("usage line lacks the kinds %v: %q", logKinds, line)
+	}
 }

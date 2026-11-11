@@ -16,7 +16,7 @@ import (
 
 func init() {
 	register(cmd{name: "file", order: 70, usage: "file cat [PROJ/repo] PATH [--at REF] [--lines A:B] [-n]   raw file text (-n numbers lines)\n" +
-		"file ls [PROJ/repo] [PATH] [--at REF] [-r] [-l]   one level, dirs end in '/'; -r = all files recursively (full paths, default cap 1000); -l = sizes\n" +
+		"file ls [PROJ/repo] [PATH] [--at REF] [-r] [-l]   one level (default all), dirs end in '/'; -r = all files recursively (full paths, default cap 1000); -l = sizes\n" +
 		"file find [PROJ/repo] PATTERN [--at REF]   glob (*, **, ?) or substring over all file paths (default cap 200)", run: fileMain})
 }
 

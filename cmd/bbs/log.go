@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	register(cmd{name: "log", order: 95, usage: "log [--kind unknown|usage|api|error] [--since YYYY-MM-DD] [--group] [--all] [--limit N] [--start N]   local log of failed runs, newest first: DATE, KIND, EXIT, ARGS, ERROR; --group = COUNT, KIND, COMMAND, ERROR sorted by count; --all adds the rotated file", run: logMain})
+	register(cmd{name: "log", order: 95, usage: "log [--kind unknown|usage|api|error|help|ok] [--since YYYY-MM-DD] [--group] [--all] [--limit N] [--start N]   local log of failed runs (help, ok: -h and successes, logged only with BBS_LOG=all), newest first: DATE, KIND, EXIT, ARGS, ERROR; --group = COUNT, KIND, COMMAND, ERROR sorted by count; --all adds the rotated file", run: logMain})
 }
 
 // logMaxBytes is the size at which bbs.log is rotated to bbs.log.1 (a var so tests can lower it).

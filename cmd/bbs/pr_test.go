@@ -318,6 +318,39 @@ func TestHelpFlags(t *testing.T) {
 	}
 }
 
+// Single-letter flags are listed with one dash, as the usage lines write them.
+func TestHelpShortFlagsOneDash(t *testing.T) {
+	for _, tc := range []struct {
+		args       []string
+		want, deny []string
+	}{
+		{[]string{"file", "cat", "-h"}, []string{"\n  -n  ", "\n  --lines  "}, []string{"--n "}},
+		{[]string{"file", "ls", "-h"}, []string{"\n  -r  ", "\n  -l  ", "\n  --at  "}, []string{"--r ", "--l "}},
+	} {
+		out := capture(func() { run(tc.args) })
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%v: missing %q in %q", tc.args, w, out)
+			}
+		}
+		for _, d := range tc.deny {
+			if strings.Contains(out, d) {
+				t.Errorf("%v: unexpected %q in %q", tc.args, d, out)
+			}
+		}
+	}
+}
+
+// The top-level footer names every list whose --limit default isn't 25.
+func TestUsageFooterLimitExceptions(t *testing.T) {
+	u := buildUsage()
+	for _, w := range []string{"file ls default to all", "file ls -r to 1000", "file find to 200", "0 = the server's default"} {
+		if !strings.Contains(u, w) {
+			t.Errorf("footer lacks %q", w)
+		}
+	}
+}
+
 func TestPrDiffEmptyPathHint(t *testing.T) {
 	_, done := prServer(t, map[string]string{
 		"GET " + prPath + "/9.diff":           "text:",
