@@ -74,20 +74,18 @@ func leafFlagKinds(t *testing.T, path string) (value, boolean []string) {
 		t.Fatalf("no help line for %q", path)
 	}
 	syn, _, _ := strings.Cut(line, "  ")
-	toks := strings.Fields(syn)
+	toks := strings.Fields(strings.ReplaceAll(syn, "|", " | "))
 	for _, f := range sortedKeys(reg) {
 		if f == "-h" {
 			continue
 		}
 		takes := pagingFl[f] // paging flags are described once in the top-level help, not in each synopsis
 		for i, tok := range toks {
-			if pagingFl[f] {
-				break
-			}
-			if strings.Trim(tok, "[]()|") != f && !strings.HasPrefix(strings.TrimLeft(tok, "[("), f+"]") {
+			if pagingFl[f] || strings.Trim(tok, "[]()") != f {
 				continue
 			}
-			if i+1 < len(toks) {
+			// `--at REF` takes a value; `[-r]`, `[-r | --recursive]` and `-r]` do not.
+			if i+1 < len(toks) && !strings.HasSuffix(tok, "]") {
 				next := toks[i+1]
 				takes = !strings.HasPrefix(next, "-") && next != "|" && !strings.HasPrefix(next, "]") && !strings.HasPrefix(next, "[")
 			}
@@ -107,6 +105,20 @@ func runChecked(args ...string) (string, string, error) { return runBoth(args...
 
 func singleLine(s string) bool {
 	return strings.Count(strings.TrimRight(s, "\n"), "\n") == 0 && strings.TrimSpace(s) != ""
+}
+
+type leafKind struct{ value, boolean []string }
+
+// allLeafKinds reads every leaf's flags from its help. Call it BEFORE newCountServer:
+// helpOut blanks BITBUCKET_URL and BITBUCKET_TOKEN, which would disconnect the server.
+func allLeafKinds(t *testing.T) map[string]leafKind {
+	t.Helper()
+	m := map[string]leafKind{}
+	for p := range codeInventory(t).paths {
+		v, b := leafFlagKinds(t, p)
+		m[p] = leafKind{v, b}
+	}
+	return m
 }
 
 // Prevents: help, --help or `help <path>` loading config or calling the server, or exiting non-zero.
@@ -171,11 +183,12 @@ func TestContractUnknownFlagIsUsageError(t *testing.T) {
 
 // Prevents: a value flag at the end of the line being silently accepted as empty.
 func TestContractValueFlagWithoutValue(t *testing.T) {
+	kinds := allLeafKinds(t)
 	srv := newCountServer(t)
 	code := codeInventory(t)
 	for _, p := range sortedKeys(code.paths) {
 		w := strings.Fields(p)
-		value, _ := leafFlagKinds(t, p)
+		value := kinds[p].value
 		for _, f := range append(value, "--ca-file") {
 			strictCase(t, srv, append(append([]string{}, w...), f)...)
 			strictCase(t, srv, append(append([]string{}, w...), "P/r", "1", f)...)
@@ -185,10 +198,11 @@ func TestContractValueFlagWithoutValue(t *testing.T) {
 
 // Self-check of leafFlagKinds: a flag classed as boolean must reject `--flag=zzz` as a bad boolean.
 func TestContractBoolClassification(t *testing.T) {
+	kinds := allLeafKinds(t)
 	srv := newCountServer(t)
 	code := codeInventory(t)
 	for _, p := range sortedKeys(code.paths) {
-		_, boolean := leafFlagKinds(t, p)
+		boolean := kinds[p].boolean
 		for _, f := range boolean {
 			_, _, err := runChecked(append(strings.Fields(p), f+"=zzz")...)
 			if !isExit2(err) || !strings.Contains(err.Error(), "boolean") {
@@ -216,10 +230,11 @@ func TestContractUnknownSubcommand(t *testing.T) {
 
 // Prevents: a flag listed in `-h` that the parser rejects.
 func TestContractHelpedFlagsAreAccepted(t *testing.T) {
+	kinds := allLeafKinds(t)
 	srv := newCountServer(t)
 	code := codeInventory(t)
 	for _, p := range sortedKeys(code.paths) {
-		value, boolean := leafFlagKinds(t, p)
+		value, boolean := kinds[p].value, kinds[p].boolean
 		var all []string
 		for _, f := range append(append([]string{}, value...), boolean...) {
 			all = append(all, f)
@@ -246,6 +261,155 @@ func TestContractHelpedFlagsAreAccepted(t *testing.T) {
 	_ = srv
 }
 
-// theme 2: not tested yet, because today's code gets them wrong:
-//   - dash-prefixed values such as `--title --draft` (the value is swallowed as a flag name's value)
-//   - surplus positionals on `me`, `serverinfo`, `project list` and `repo list`
+// Prevents: a value that starts with "-" being taken for the next flag (`--title --draft`) or silently swallowed.
+func TestContractDashValueIsUsageError(t *testing.T) {
+	kinds := allLeafKinds(t)
+	srv := newCountServer(t)
+	code := codeInventory(t)
+	for _, p := range sortedKeys(code.paths) {
+		w := strings.Fields(p)
+		value := kinds[p].value
+		for _, f := range append(value, "--ca-file") {
+			strictCase(t, srv, append(append([]string{}, w...), f, "--json")...)
+			strictCase(t, srv, append(append([]string{}, w...), "P/r", "1", f, "-x")...)
+		}
+	}
+	_, _, err := runChecked("pr", "create", "--title", "--draft")
+	want := `--title needs a value; to pass one starting with "-", write --title=VALUE`
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// The `--flag=-x` form, a lone "-" (stdin) and everything after `--` still work.
+func TestParseDashValueForms(t *testing.T) {
+	mk := func() (*flag.FlagSet, *string, *bool) {
+		fs, _ := newFlags("x")
+		s := fs.String("title", "", "")
+		b := fs.Bool("draft", false, "")
+		return fs, s, b
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+		pos  []string
+	}{
+		{[]string{"--title=-x"}, "-x", nil},
+		{[]string{"-title=-x"}, "-x", nil},
+		{[]string{"--title", "-"}, "-", nil},
+		{[]string{"--title", "a", "--", "--title", "-y"}, "a", []string{"--title", "-y"}},
+		{[]string{"--draft", "--title", "t"}, "t", nil},
+		{[]string{"--title", "- item"}, "- item", nil},
+		{[]string{"--title", "-1"}, "-1", nil},
+	} {
+		fs, s, _ := mk()
+		pos, err := parse(fs, tc.args)
+		if err != nil || *s != tc.want || strings.Join(pos, " ") != strings.Join(tc.pos, " ") {
+			t.Errorf("%v: title %q pos %v err %v", tc.args, *s, pos, err)
+		}
+	}
+	srv := newCountServer(t)
+	if _, _, err := runChecked("pr", "list", "P/r", "--author=-x"); isExit2(err) {
+		t.Errorf("--author=-x must be accepted: %v", err)
+	}
+	// A bullet-list comment body reaches the server; a flag-like body does not.
+	before := srv.Total()
+	if _, _, err := runChecked("pr", "comment", "P/r", "9", "--body", "- item"); isExit2(err) || srv.Total() == before {
+		t.Errorf(`--body "- item" must be accepted and sent: err %v, requests %d`, err, srv.Total()-before)
+	}
+	strictCase(t, srv, "pr", "comment", "P/r", "9", "--body", "--json")
+	_, _, err := runChecked("log", "--start", "-1")
+	if err == nil || err.Error() != "--start must not be negative" {
+		t.Errorf("--start -1: %v", err)
+	}
+}
+
+// Prevents: extra words after a command that takes none being dropped silently.
+func TestContractSurplusPositionals(t *testing.T) {
+	srv := newCountServer(t)
+	for _, p := range []string{"me", "serverinfo", "project list", "repo list"} {
+		w := strings.Fields(p)
+		strictCase(t, srv, append(append([]string{}, w...), "extra")...)
+		strictCase(t, srv, append(append([]string{}, w...), "--json", "P/r")...)
+	}
+	_, _, err := runChecked("me", "extra")
+	if err == nil || err.Error() != "me: unexpected argument extra" {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Prevents: `help A B` printing something other than `A B -h`; every command and group node is checked.
+func TestContractHelpEqualsDashH(t *testing.T) {
+	srv := newCountServer(t)
+	code := codeInventory(t)
+	nodes := map[string]bool{}
+	for p := range code.paths {
+		nodes[p] = true
+	}
+	for g := range code.groups {
+		nodes[g] = true
+	}
+	for _, n := range sortedKeys(nodes) {
+		w := strings.Fields(n)
+		a, aErr, e1 := runChecked(append(append([]string{}, w...), "-h")...)
+		b, bErr, e2 := runChecked(append([]string{"help"}, w...)...)
+		if exitOf(e1) != 0 || exitOf(e2) != 0 || a == "" || a != b || aErr != bErr {
+			t.Errorf("`bbs help %s` differs from `bbs %s -h` (errs %v / %v):\n--- -h\n%s--- help\n%s", n, n, e1, e2, a, b)
+		}
+	}
+	for _, args := range [][]string{{"help", "no-such"}, {"help", "pr", "no-such"}, {"help", "pr", "thread", "no-such"}} {
+		strictCase(t, srv, args...)
+	}
+	if srv.Total() != 0 {
+		t.Errorf("help sent %d request(s)", srv.Total())
+	}
+}
+
+// Prevents: Go's "flag provided but not defined: -repo" with no pointer to the positional form.
+func TestContractRepoFlagHint(t *testing.T) {
+	srv := newCountServer(t)
+	want := "no --repo flag; pass PROJ/repo as the first positional (e.g. bbs pr view PROJ/repo 9)"
+	for _, f := range []string{"--repo", "-repo", "-R", "--R", "--repo=P/r", "-R=P/r"} {
+		for _, args := range [][]string{{"pr", "view", f, "P/r", "9"}, {"pr", "view", "9", f}, {"file", "ls", f, "x"}} {
+			strictCase(t, srv, args...)
+			if _, _, err := runChecked(args...); err == nil || err.Error() != want {
+				t.Errorf("%v: got %v, want %q", args, err, want)
+			}
+		}
+	}
+	// search has a real --repo flag: no hint there.
+	if _, _, err := runChecked("search", "term", "--repo", "P/r"); err != nil && strings.Contains(err.Error(), "no --repo flag") {
+		t.Errorf("search --repo must keep working: %v", err)
+	}
+}
+
+// theme 3+: not covered here (dry runs, `--apply`, version): see their own tests.
+
+// Prevents: the long forms (--numbers, --recursive, --long) missing next to -n, -r, -l, or behaving differently.
+func TestLongFlagForms(t *testing.T) {
+	newFake(t, map[string]string{
+		rb + "/raw/f.txt": "l1\nl2\n",
+		rb + "/browse":    `{"children":{"values":[{"path":{"name":"src"},"type":"DIRECTORY"},{"path":{"name":"a.md"},"type":"FILE","size":12}],"isLastPage":true}}`,
+		rb + "/files":     `{"values":["a.md","src/x.go"],"isLastPage":true}`,
+	})
+	for _, p := range [][2][]string{
+		{{"file", "cat", "P/r", "f.txt", "-n"}, {"file", "cat", "P/r", "f.txt", "--numbers"}},
+		{{"file", "ls", "P/r", "-r"}, {"file", "ls", "P/r", "--recursive"}},
+		{{"file", "ls", "P/r", "-l"}, {"file", "ls", "P/r", "--long"}},
+	} {
+		short, _, err := runBoth(p[0]...)
+		long, _, err2 := runBoth(p[1]...)
+		if err != nil || err2 != nil || short == "" || short != long {
+			t.Errorf("%v: short %q (%v), long %q (%v)", p[1], short, err, long, err2)
+		}
+	}
+	for _, f := range []string{"recursive", "long"} {
+		out, _, _ := runBoth("file", "ls", "-h")
+		if !strings.Contains(out, "--"+f) {
+			t.Errorf("file ls -h does not show --%s:\n%s", f, out)
+		}
+	}
+	if out, _, _ := runBoth("file", "cat", "-h"); !strings.Contains(out, "--numbers") {
+		t.Errorf("file cat -h does not show --numbers:\n%s", out)
+	}
+}

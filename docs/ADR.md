@@ -22,7 +22,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - `main.go` builds the usage text from the registry, sorted by `order`.
   - Adding a command never touches `main.go`, which is what let several agents write command files in parallel.
 - **`cmd/bbs/util.go`:** shared helpers.
-  - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`. `parse` allows flags and positionals in any order, ends flag parsing at `--`, and turns every flag error except `-h` into a usage error. `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`; `allFlags` (pr changes/commits) registers the same flags with default 0, so `-h` shows the real default.
+  - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`. `parse` allows flags and positionals in any order, ends flag parsing at `--`, and turns every flag error except `-h` into a usage error. A value flag followed by a flag-like word (`^--?[A-Za-z]`; `- item`, `-1` and `-` pass) is a usage error pointing at `--flag=VALUE`; an unknown `--repo`/`-R` gets a hint to use the positional. `help A B` runs `A B -h`. `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`; `allFlags` (pr changes/commits) registers the same flags with default 0, so `-h` shows the real default.
   - `emitList`, `printTSV`, `moreHint` and `moreHintErr` (the stderr hint for `--json`/`--raw`) handle list output, and `prune` builds the `--json` output. `kv`, `str`, `decode` and `day` are small formatting helpers.
   - `repoArg` and `repoArgN` resolve the `PROJ/repo` argument (see PATTERNS).
   - `dispatch` also serves nested groups: a `cmdName` such as `"pr thread"` prints the lines of `registry["pr"]` that start with those words. `flagUsage` matches the flag set name word by word (`"pr comment view"` finds the `pr comment view|edit ...` line); a two-word name skips lines whose third word is a nested subcommand, so `"pr comment"` still finds the plain `pr comment ...` line. `dispatchOr(name, subs, def, args)` is dispatch with a default handler for a command that also does its own work: `pr comment` routes `view`/`edit`/`delete` and runs `prComment` for anything else, so `pr comment help` prints the group's lines while `pr comment -h` is answered by prComment's own flag set. `flagUsage` lists a single-letter flag with one dash (`-n`, `-r`, `-l`), as the usage lines write it, and the others with two. `num(m, key)` returns a number and whether it is present, because a comment's version can be 0.
@@ -53,6 +53,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - The client probes `application-properties`; a 200, 401 or 403 means the path is right.
   - On a 404 it reads the root's `Location` header, then tries `/git`, then `/bitbucket`.
   - Candidates and probes are limited to the configured scheme and host:port, so the token never goes to a redirect target on another host (e.g. an SSO page answering 401).
+  - No request follows redirects (`CheckRedirect` returns `http.ErrUseLastResponse`, as detection already did): a 3xx is a client error `bitbucket: HTTP 302: redirected to scheme://host/path` with the query, fragment and userinfo stripped, exit 1. A followed POST/PUT/DELETE would be replayed as a GET (the write silently lost) or sent to another host.
   - The result is cached in `~/.config/bitbucket-cli/cache.json` only after a probe succeeds. If every probe fails (VPN down, timeout), the URL is used as given for that run and detection is retried next time. The first transport-level error ends detection, because every probe goes to the same host: a blackholed host costs one timeout, not four.
 - **Repo argument:**
   - The first positional is `PROJ/repo`. Lowercase works, and personal repos are written `~USER/repo`.
@@ -101,7 +102,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
   - `--limit` counts files, not hits.
 - **Errors and writes:**
   - HTML 404s become messages such as `PR N not found in P/r`, or `comment #C not found in PR N` for a comment path.
-  - A 401 with no JSON message (HTML or empty) reads `token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens`. A 401 with a JSON message is a permission error and keeps the server's text. The token expiry can't be read in advance.
+  - A 401 with no JSON message (HTML or empty) reads `token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens`. A 401 with a JSON message is a permission error and keeps the server's text. The message names the token source, `(token from BITBUCKET_TOKEN)` or `(token from config file PATH)`, never the value. The token expiry can't be read in advance.
   - A bare HTML page whose stripped text starts with `<status> ` (Bitbucket's `400 Unknown Reason ...`) reads as `http.StatusText`, e.g. `HTTP 400: Bad Request`, keeping a detail after the status line (`409 Conflict: repository is archived` reads `Conflict: repository is archived`); a non-standard code (520) has no status text and keeps the stripped text. Other HTML keeps its stripped text.
   - `/raw/` returns the same bare HTML 404 for a missing file, repo, project or ref. On a 404 `file cat` probes the repo and then `/commits?until=REF` to report which one is wrong.
   - `pr changes`, `commit view` and `compare` share `printChanges`: renames read `MOVE new (from old)`.
@@ -137,7 +138,7 @@ Status: accepted (2026-10-15). A copy lives in the codebase-memory index (`manag
 - **PR comments:** bodies are printed in full, never truncated. For a 16-thread PR that is about 18 KB, against 146 KB raw.
 - **Filtering and caps:**
   - `repo list --project --filter` filters on the client.
-  - `file ls -r` is capped at 1000 lines and `file find` at 200; both print the more-hint when they stop, on stderr under `--json`/`--raw`. A plain `file ls` lists the whole level.
+  - `file ls --recursive` (`-r`) is capped at 1000 lines and `file find` at 200; both print the more-hint when they stop, on stderr under `--json`/`--raw`. A plain `file ls` lists the whole level.
   - `search --limit` counts files (default 25); `0` sends no limit, so the server's default applies, not "all".
   - The top-level help's footer names every list whose `--limit` default is not 25.
   - `file ls` on a file still fetches a 1000-line page of it. A 1-entry first page would save that, but would add a request to every directory listing, the common case.

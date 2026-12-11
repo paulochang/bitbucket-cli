@@ -15,8 +15,8 @@ import (
 )
 
 func init() {
-	register(cmd{name: "file", order: 70, usage: "file cat [PROJ/repo] PATH [--at REF] [--lines A:B] [-n]   raw file text (-n numbers lines)\n" +
-		"file ls [PROJ/repo] [PATH] [--at REF] [-r] [-l]   one level (default all), dirs end in '/'; -r = all files recursively (full paths, default cap 1000); -l = sizes; one positional is a PATH inside a clone\n" +
+	register(cmd{name: "file", order: 70, usage: "file cat [PROJ/repo] PATH [--at REF] [--lines A:B] [-n|--numbers]   raw file text (--numbers numbers lines)\n" +
+		"file ls [PROJ/repo] [PATH] [--at REF] [-r|--recursive] [-l|--long]   one level (default all), dirs end in '/'; --recursive = all files (full paths, default cap 1000); --long = sizes; one positional is a PATH inside a clone\n" +
 		"file find [PROJ/repo] PATTERN [--at REF]   glob (*, **, ?) or substring over all file paths (default cap 200)", run: fileMain})
 }
 
@@ -91,7 +91,9 @@ func fileCat(args []string) error {
 	fs, c := newFlags("file cat")
 	at := fs.String("at", "", "branch, tag or commit (default: default branch)")
 	lines := fs.String("lines", "", "only lines A:B (1-based, inclusive; A: or :B allowed)")
-	num := fs.Bool("n", false, "prefix line numbers")
+	var num bool
+	fs.BoolVar(&num, "n", false, "short for --numbers")
+	fs.BoolVar(&num, "numbers", false, "prefix line numbers")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -123,7 +125,7 @@ func fileCat(args []string) error {
 		fmt.Printf("(binary, %d bytes)\n", len(text))
 		return nil
 	}
-	if *lines != "" || *num {
+	if *lines != "" || num {
 		if lo == 0 {
 			lo = 1
 		}
@@ -137,7 +139,7 @@ func fileCat(args []string) error {
 				return nil
 			}
 		} else {
-			text = sliceLines(text, lo, hi, *num)
+			text = sliceLines(text, lo, hi, num)
 		}
 	}
 	if structured {
@@ -189,9 +191,12 @@ func fileFlags(name, limitHelp string) (*flag.FlagSet, *common, *string, *int, *
 }
 
 func fileLs(args []string) error {
-	fs, c, at, limit, start := fileFlags("file ls", "max entries (default: all; with -r default 1000; 0 = all)")
-	rec := fs.Bool("r", false, "recursive: all files under PATH (default limit 1000)")
-	long := fs.Bool("l", false, "show sizes (bytes) for files")
+	fs, c, at, limit, start := fileFlags("file ls", "max entries (default: all; with --recursive default 1000; 0 = all)")
+	var rec, long bool
+	fs.BoolVar(&rec, "r", false, "short for --recursive")
+	fs.BoolVar(&rec, "recursive", false, "all files under PATH (default limit 1000)")
+	fs.BoolVar(&long, "l", false, "short for --long")
+	fs.BoolVar(&long, "long", false, "show sizes (bytes) for files")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -223,7 +228,7 @@ func fileLs(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *rec {
+	if rec {
 		lim := *limit
 		if lim < 0 {
 			lim = 1000
@@ -344,7 +349,7 @@ func fileLs(args []string) error {
 		switch {
 		case e.isDir:
 			fmt.Println(e.name + "/")
-		case *long:
+		case long:
 			fmt.Println(e.name + "\t" + e.size)
 		default:
 			fmt.Println(e.name)

@@ -126,7 +126,7 @@ func TestA2CatLinesPastEOF(t *testing.T) {
 }
 
 func TestA2LimitHelp(t *testing.T) {
-	for cmd, want := range map[string]string{"file find": "default 200", "file ls": "with -r default 1000"} {
+	for cmd, want := range map[string]string{"file find": "default 200", "file ls": "with --recursive default 1000"} {
 		out, _, _ := runBoth(append(strings.Fields(cmd), "-h")...)
 		if !strings.Contains(out, want) {
 			t.Errorf("%s -h = %q, want %q", cmd, out, want)

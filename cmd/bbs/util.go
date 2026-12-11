@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,14 +40,66 @@ func newFlags(name string) (*flag.FlagSet, *common) {
 	return fs, c
 }
 
+var flagLike = regexp.MustCompile(`^--?[A-Za-z]`)
+
+// dashValueCheck rejects `--name VALUE` where name is a registered value flag and
+// VALUE looks like a flag (-x, --x). The stdlib would take it as the value, so
+// `--title --draft` would silently set the title to "--draft". Values such as "- item"
+// (a markdown bullet), "-1" and "-" (stdin) are not flag-like and pass.
+// `--name=-x` stays the way to pass such a value. It stops at "--".
+func dashValueCheck(fs *flag.FlagSet, args []string) error {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return nil
+		}
+		if len(a) < 2 || a[0] != '-' || strings.Contains(a, "=") {
+			continue
+		}
+		name := strings.TrimLeft(a, "-")
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			if v := args[i+1]; flagLike.MatchString(v) {
+				return usageError(fmt.Sprintf("--%s needs a value; to pass one starting with \"-\", write --%s=VALUE", name, name))
+			}
+			i++
+		}
+	}
+	return nil
+}
+
+// noArgs parses a command that takes no positionals and rejects any.
+func noArgs(fs *flag.FlagSet, args []string) error {
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageError(fs.Name() + ": unexpected argument " + pos[0])
+	}
+	return nil
+}
+
 // parse allows flags and positionals to be interleaved and returns the positionals.
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
+	if err := dashValueCheck(fs, args); err != nil {
+		return nil, err
+	}
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				flagUsage(fs)
 				return nil, err
+			}
+			if name, ok := strings.CutPrefix(err.Error(), "flag provided but not defined: -"); ok && (name == "repo" || name == "R") && fs.Lookup("repo") == nil {
+				return nil, usageError("no --repo flag; pass PROJ/repo as the first positional (e.g. bbs pr view PROJ/repo 9)")
 			}
 			// Every other flag error (unknown flag, bad value, bad syntax) is a usage error.
 			return nil, usageError(err.Error())

@@ -81,7 +81,7 @@ func (c *Client) sameOrigin(u string) bool {
 
 func (c *Client) noRedirect() *http.Client {
 	hc := *c.HTTP
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	hc.CheckRedirect = refuseRedirect
 	return &hc
 }
 

@@ -43,7 +43,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`; `dispatchOr` adds a default handler for a command that is also a group (`pr comment` runs `prComment` unless the first word is `view`/`edit`/`delete`). Nested groups (`pr thread`, `pr task`, `pr reviewer`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
 - **Per-command plumbing (`cmd/bbs/util.go`):**
   - `newFlags` gives every command `--json`, `--raw`, `--insecure` and `--ca-file`.
-  - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error.
+  - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error. A value flag followed by a word that looks like a flag (`-x`, `--x`; not `- item`, `-1` or `-`) is a usage error (write `--flag=-x`), and an unknown `--repo`/`-R` gets a hint to pass PROJ/repo as the first positional.
   - `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`. `allFlags` (`pr.go`) is the same with default 0, for lists that show everything by default.
   - `common.client()` loads config and builds the HTTP client.
   - Output goes through `emitList`/`printTSV`/`kv`, and `prune` builds the `--json` output.
@@ -53,7 +53,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 - **`internal/client`:**
   - `Get`, `GetPaged` (follows `nextPageStart`, 100 per page, up to `--limit`), `GetText` (`/raw/`), `GetPlain`, `Post`, `Put` and `Delete`.
   - `GetPlain` fetches text diffs and must send exactly `Accept: text/plain`, or the server returns JSON or 406.
-  - Errors decode to `error: bitbucket: HTTP <code>: msg`, HTML 404s get friendlier messages (including `comment #C not found in PR N`), a 401 without a JSON message reads as a rejected token, and `NNN Unknown Reason` HTML pages read as the status text. `Error.Exceptions` holds the `exceptionName`s, and `Client.TokenFrom` (from `Config.TokenFrom`) names the token source for `Username()`.
+  - Errors decode to `error: bitbucket: HTTP <code>: msg`, HTML 404s get friendlier messages (including `comment #C not found in PR N`), a 401 without a JSON message reads as a rejected token naming its source, any 3xx is an error naming the redirect target (no request follows redirects), and `NNN Unknown Reason` HTML pages read as the status text. `Error.Exceptions` holds the `exceptionName`s, and `Client.TokenFrom` (from `Config.TokenFrom`) names the token source for `Username()`.
   - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
 - **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`. `LogPath()` gives the usage log: `BBS_LOG_FILE` when non-empty, else `bbs.log` next to the config file (`""` = logging off). `BBS_LOG=off|all` switches logging off or to log successes too.
 

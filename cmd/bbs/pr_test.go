@@ -345,7 +345,7 @@ func TestHelpShortFlagsOneDash(t *testing.T) {
 // The top-level footer names every list whose --limit default isn't 25.
 func TestUsageFooterLimitExceptions(t *testing.T) {
 	u := buildUsage()
-	for _, w := range []string{"file ls default to all", "file ls -r to 1000", "file find to 200", "0 = the server's default"} {
+	for _, w := range []string{"file ls default to all", "file ls --recursive to 1000", "file find to 200", "0 = the server's default"} {
 		if !strings.Contains(u, w) {
 			t.Errorf("footer lacks %q", w)
 		}

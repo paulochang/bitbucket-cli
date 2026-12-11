@@ -44,6 +44,10 @@ type Error struct {
 	Exceptions []string
 	Raw        string
 	Path       string // request path (for "not found" context)
+	// TokenFrom names the token's source ("BITBUCKET_TOKEN" or a config file path), for the 401 hint.
+	TokenFrom string
+	// Redirect is a 3xx response's target without query or fragment ("" = no Location header).
+	Redirect string
 }
 
 var (
@@ -92,12 +96,18 @@ func statusLineText(status int, msg string) string {
 }
 
 func (e *Error) Error() string {
+	if e.Status >= 300 && e.Status < 400 {
+		if e.Redirect == "" {
+			return fmt.Sprintf("bitbucket: HTTP %d: redirected (no Location header)", e.Status)
+		}
+		return fmt.Sprintf("bitbucket: HTTP %d: redirected to %s", e.Status, e.Redirect)
+	}
 	parts := e.Messages
 	if len(parts) == 0 && e.Status == 404 && e.Path != "" && strings.Contains(e.Raw, "<") {
 		return "bitbucket: HTTP 404: " + notFound(e.Path)
 	}
 	if len(parts) == 0 && e.Status == 401 {
-		return "bitbucket: HTTP 401: token rejected (expired or revoked?) — create a new one under Profile → Manage account → HTTP access tokens"
+		return "bitbucket: HTTP 401: token rejected (expired or revoked?)" + e.tokenSource() + " — create a new one under Profile → Manage account → HTTP access tokens"
 	}
 	if len(parts) == 0 {
 		msg := strings.Join(strings.Fields(htmlTag.ReplaceAllString(e.Raw, " ")), " ")
@@ -114,6 +124,35 @@ func (e *Error) Error() string {
 		parts = []string{msg}
 	}
 	return fmt.Sprintf("bitbucket: HTTP %d: %s", e.Status, strings.Join(parts, "; "))
+}
+
+// tokenSource renders " (token from X)" for the 401 hint; it never contains the token.
+func (e *Error) tokenSource() string {
+	switch {
+	case e.TokenFrom == "":
+		return ""
+	case e.TokenFrom == "BITBUCKET_TOKEN":
+		return " (token from BITBUCKET_TOKEN)"
+	}
+	return " (token from config file " + e.TokenFrom + ")"
+}
+
+// refuseRedirect makes an http.Client hand back a 3xx response instead of following it:
+// a followed redirect would replay a write as a GET or send the request to another host.
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// redirectTarget is the Location of a 3xx response resolved against the request URL,
+// reduced to scheme://host/path (no userinfo, query or fragment).
+func redirectTarget(req *http.Request, resp *http.Response) string {
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return ""
+	}
+	u, err := req.URL.Parse(loc)
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
 func New(cfg *config.Config) (*Client, error) {
@@ -144,8 +183,9 @@ func New(cfg *config.Config) (*Client, error) {
 		TokenFrom: cfg.TokenFrom,
 		CachePath: config.CachePath(),
 		HTTP: &http.Client{
-			Timeout:   60 * time.Second,
-			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsCfg},
+			Timeout:       60 * time.Second,
+			Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsCfg},
+			CheckRedirect: refuseRedirect,
 		},
 	}, nil
 }
@@ -289,8 +329,12 @@ func (c *Client) send(req *http.Request, accept string) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		err := parseError(resp.StatusCode, data)
-		err.(*Error).Path = req.URL.Path
+		err := parseError(resp.StatusCode, data).(*Error)
+		err.Path = req.URL.Path
+		err.TokenFrom = c.TokenFrom
+		if resp.StatusCode < 400 {
+			err.Redirect = redirectTarget(req, resp)
+		}
 		return nil, err
 	}
 	return data, nil

@@ -19,7 +19,7 @@ func init() {
 
 func meMain(args []string) error {
 	fs, c := newFlags("me")
-	if _, err := parse(fs, args); err != nil {
+	if err := noArgs(fs, args); err != nil {
 		return err
 	}
 	cl, err := c.client()
@@ -60,7 +60,7 @@ func currentUser(cl *client.Client) (map[string]any, error) {
 
 func serverinfoMain(args []string) error {
 	fs, c := newFlags("serverinfo")
-	if _, err := parse(fs, args); err != nil {
+	if err := noArgs(fs, args); err != nil {
 		return err
 	}
 	cl, err := c.client()
@@ -93,7 +93,7 @@ func projectList(args []string) error {
 	fs, c := newFlags("project list")
 	pg := pageFlags(fs)
 	filter := fs.String("filter", "", "filter by project name")
-	if _, err := parse(fs, args); err != nil {
+	if err := noArgs(fs, args); err != nil {
 		return err
 	}
 	cl, err := c.client()
@@ -130,7 +130,7 @@ func repoList(args []string) error {
 	pg := pageFlags(fs)
 	project := fs.String("project", "", "limit to a project key")
 	filter := fs.String("filter", "", "filter by repo name")
-	if _, err := parse(fs, args); err != nil {
+	if err := noArgs(fs, args); err != nil {
 		return err
 	}
 	cl, err := c.client()
