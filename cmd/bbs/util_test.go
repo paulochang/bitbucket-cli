@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -63,6 +64,13 @@ func TestDay(t *testing.T) {
 	if day(ms) != "2024-03-05" || day(0) != "" {
 		t.Fatal(day(ms))
 	}
+}
+
+// noGitRepo makes repo inference from `git remote get-url origin` fail
+// deterministically, so a test never depends on the clone it runs in.
+func noGitRepo(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "no-git"))
 }
 
 func capture(f func()) string {

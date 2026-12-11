@@ -133,6 +133,7 @@ type fakeServer struct {
 
 func newFake(t *testing.T, routes map[string]string) *fakeServer {
 	t.Helper()
+	noGitRepo(t)
 	f := &fakeServer{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

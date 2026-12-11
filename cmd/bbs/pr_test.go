@@ -19,6 +19,7 @@ type prReq struct{ method, path, query, body string }
 // prServer serves canned JSON by "METHOD path" and records every request.
 func prServer(t *testing.T, routes map[string]string) (*[]prReq, func()) {
 	t.Helper()
+	noGitRepo(t)
 	var reqs []prReq
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -517,6 +518,7 @@ type seqResp struct {
 // It sets BITBUCKET_URL, BITBUCKET_TOKEN and a temporary BITBUCKET_CONFIG.
 func prSeqServer(t *testing.T, routes map[string][]seqResp) (*[]prReq, func()) {
 	t.Helper()
+	noGitRepo(t)
 	var mu sync.Mutex
 	var reqs []prReq
 	next := map[string]int{}

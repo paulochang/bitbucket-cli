@@ -13,6 +13,7 @@ import (
 func userServer(t *testing.T, extra map[string]string) *[]prReq {
 	t.Helper()
 	var reqs []prReq
+	noGitRepo(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqs = append(reqs, prReq{r.Method, r.URL.Path, r.URL.RawQuery, ""})
 		switch {
@@ -59,6 +60,7 @@ func TestRepoViewDefaultBranchErrors(t *testing.T) {
 	if out := runOut(t, "repo", "view", "P/r"); !strings.Contains(out, "name: r") {
 		t.Fatalf("%q", out)
 	}
+	noGitRepo(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/default-branch") {
 			w.WriteHeader(500)
@@ -145,6 +147,7 @@ func TestPrListHelpShowsRole(t *testing.T) {
 // b2Activities serves /activities in pages of one activity each (newest first).
 func b2Activities(t *testing.T, pages []string, reqs *[]string) {
 	t.Helper()
+	noGitRepo(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rest/api/1.0/application-properties" {
 			w.Write([]byte(`{}`))

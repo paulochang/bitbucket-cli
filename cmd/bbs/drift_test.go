@@ -190,6 +190,7 @@ func helpOut(t *testing.T, args ...string) (string, error) {
 	for _, k := range []string{"BITBUCKET_URL", "BITBUCKET_TOKEN", "BITBUCKET_INSECURE", "BITBUCKET_CA_FILE", "BBS_LOG", "BBS_LOG_FILE"} {
 		t.Setenv(k, "")
 	}
+	noGitRepo(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("BITBUCKET_CONFIG", filepath.Join(t.TempDir(), "absent.json"))
 	var err error
