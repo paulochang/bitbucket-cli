@@ -25,7 +25,7 @@ pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; 
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft] [--apply]   (write)
 pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready] [--apply]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)"; "#N unchanged" is a nothing-to-do (stderr); reviewers: use pr reviewer   (write)
-pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
+pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N|START-END [--line-type ADDED|REMOVED|CONTEXT] [--start-line-type T]] [--reply ID [--reopen]] [--task] [--apply]   START-END comments a range (--line-type is the last line's; --start-line-type only when the first is on the other side); --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date [location] version [root] thread-resolved [resolver resolved] editable [severity state task-resolver] [reactions]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen] [--apply]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr comment delete [PROJ/repo] ID COMMENT_ID [--apply]   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
@@ -1194,14 +1194,85 @@ func prDropCopied(cands []prCand, me string) []prCand {
 	return out
 }
 
+var prLineRe = regexp.MustCompile(`^(\d+)(?:-(\d+))?$`)
+
+// prCommentAnchor builds the write anchor of pr comment from --file, --line (N or
+// START-END) and the two line types. A range is sent as the playground accepted it
+// (10.2.9): line/lineType are the LAST line, and both multilineMarker and
+// multilineSpan are needed (either alone is a 400). The span carries only the side(s)
+// the range covers: dst* for ADDED/CONTEXT (TO side), src* for REMOVED (FROM side),
+// both pairs when the first line is on the other side than the last.
+func prCommentAnchor(file, lineSpec, lineType, startType string) (map[string]any, error) {
+	m := prLineRe.FindStringSubmatch(lineSpec)
+	if m == nil {
+		return nil, usageError("--line must be N or START-END (positive line numbers)")
+	}
+	start, _ := strconv.Atoi(m[1])
+	end := start
+	if m[2] != "" {
+		end, _ = strconv.Atoi(m[2])
+	}
+	if start == 0 || end == 0 {
+		return nil, usageError("--line numbers start at 1")
+	}
+	if start > end {
+		return nil, usageError("--line START-END needs START <= END")
+	}
+	norm := func(v, flagName string) (string, error) {
+		v = strings.ToUpper(v)
+		if v != "ADDED" && v != "REMOVED" && v != "CONTEXT" {
+			return "", usageError(flagName + " must be ADDED, REMOVED or CONTEXT")
+		}
+		return v, nil
+	}
+	t, err := norm(lineType, "--line-type")
+	if err != nil {
+		return nil, err
+	}
+	ft := "TO"
+	if t == "REMOVED" {
+		ft = "FROM"
+	}
+	a := map[string]any{"path": file, "line": end, "lineType": t, "fileType": ft, "diffType": "EFFECTIVE"}
+	if m[2] == "" || start == end {
+		if startType != "" {
+			return nil, usageError("--start-line-type goes with --line START-END")
+		}
+		return a, nil
+	}
+	st := t
+	if startType != "" {
+		if st, err = norm(startType, "--start-line-type"); err != nil {
+			return nil, err
+		}
+	}
+	a["multilineMarker"] = map[string]any{"startLine": start, "startLineType": st}
+	side := func(lt string) string {
+		if lt == "REMOVED" {
+			return "src"
+		}
+		return "dst"
+	}
+	span := map[string]any{}
+	if side(st) == side(t) {
+		span[side(t)+"SpanStart"], span[side(t)+"SpanEnd"] = start, end
+	} else {
+		span[side(st)+"SpanStart"], span[side(st)+"SpanEnd"] = start, start
+		span[side(t)+"SpanStart"], span[side(t)+"SpanEnd"] = end, end
+	}
+	a["multilineSpan"] = span
+	return a, nil
+}
+
 func prComment(args []string) error {
 	fs, c := newFlags("pr comment")
 	applyFlag(fs, c)
 	text := fs.String("body", "", "comment text")
 	textFile := fs.String("body-file", "", "read the comment text from a file (- for stdin)")
 	file := fs.String("file", "", "file path for an inline comment")
-	line := fs.Int("line", 0, "line number for an inline comment")
-	lt := fs.String("line-type", "ADDED", "ADDED|REMOVED|CONTEXT")
+	lineSpec := fs.String("line", "", "line N, or START-END for a multi-line comment, on an inline comment")
+	lt := fs.String("line-type", "ADDED", "ADDED|REMOVED|CONTEXT (of the last line)")
+	slt := fs.String("start-line-type", "", "ADDED|REMOVED|CONTEXT of the first line of START-END (default --line-type)")
 	reply := fs.Int("reply", 0, "reply to this comment ID")
 	task := fs.Bool("task", false, "make it a task (severity BLOCKER)")
 	reopen := fs.Bool("reopen", false, "with --reply: reopen a resolved thread, reply, then resolve it again")
@@ -1229,20 +1300,19 @@ func prComment(args []string) error {
 	if err != nil {
 		return err
 	}
-	if (*file == "") != (*line == 0) {
+	if (*file == "") != (*lineSpec == "") {
 		return usageError("--file and --line go together")
 	}
 	body := map[string]any{"text": comment}
+	var anchor map[string]any
 	if *file != "" {
-		t := strings.ToUpper(*lt)
-		if t != "ADDED" && t != "REMOVED" && t != "CONTEXT" {
-			return usageError("--line-type must be ADDED, REMOVED or CONTEXT")
+		anchor, err = prCommentAnchor(*file, *lineSpec, *lt, *slt)
+		if err != nil {
+			return err
 		}
-		ft := "TO"
-		if t == "REMOVED" {
-			ft = "FROM"
-		}
-		body["anchor"] = map[string]any{"path": *file, "line": *line, "lineType": t, "fileType": ft, "diffType": "EFFECTIVE"}
+		body["anchor"] = anchor
+	} else if *slt != "" {
+		return usageError("--start-line-type goes with --file and --line START-END")
 	}
 	if *reply > 0 {
 		body["parent"] = map[string]any{"id": *reply}
@@ -1255,7 +1325,7 @@ func prComment(args []string) error {
 		return err
 	}
 	if !c.apply {
-		return prCommentDryRun(c, cl, base, comment, *reply, *task, *reopen, *file, *line)
+		return prCommentDryRun(c, cl, base, comment, *reply, *task, *reopen, prLocation(anchor))
 	}
 	var out map[string]any
 	post := func() error {
@@ -1280,7 +1350,7 @@ func prComment(args []string) error {
 
 // prCommentDryRun is the dry run of pr comment: the one read --reopen needs
 // (is the thread resolved?) and a single `would` line naming every step.
-func prCommentDryRun(c *common, cl *client.Client, base, text string, reply int, task, reopen bool, file string, line int) error {
+func prCommentDryRun(c *common, cl *client.Client, base, text string, reply int, task, reopen bool, loc string) error {
 	_, id := prRepoID(base)
 	var steps []string
 	rid := ""
@@ -1303,8 +1373,8 @@ func prCommentDryRun(c *common, cl *client.Client, base, text string, reply int,
 	case task:
 		what = "add a task on #" + id
 	}
-	if file != "" {
-		what += " at " + file + ":" + strconv.Itoa(line)
+	if loc != "" {
+		what += " at " + loc
 	}
 	steps = append(steps, what+": "+chars(text))
 	if rid != "" {
@@ -1877,7 +1947,7 @@ func prTaskSet(args []string, want string) error {
 //   - 409 naming an archived PR/repository (Exceptions or message): server text.
 //   - any other 409: the version moved, so "changed since it was read; run again".
 //   - 401/403 with JSON messages: forbidden + ": " + the server messages. A
-//     JSON-less 401 stays the token-rejected text of client.Error.
+//     JSON-less 401/403 keeps client.Error's own text (forbidden for a working token, rejected otherwise).
 func prMapWriteErr(err error, cid, forbidden string) error {
 	var ae *client.Error
 	if !errors.As(err, &ae) {

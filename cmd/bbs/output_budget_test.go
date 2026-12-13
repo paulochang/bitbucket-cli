@@ -46,7 +46,7 @@ var helpBudget = map[string]int{
 	"pr":                 5120,  // 4449
 	"pr approve":         340,   // 291
 	"pr changes":         250,   // 214
-	"pr comment":         1110,  // 962
+	"pr comment":         1460,  // 1264
 	"pr comment delete":  340,   // 293
 	"pr comment edit":    770,   // 668
 	"pr comment view":    370,   // 321

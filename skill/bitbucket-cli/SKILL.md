@@ -87,7 +87,7 @@ The flow:
 
 | Write command | Does |
 |---|---|
-| `bbs pr comment [R] ID (--body B \| --body-file PATH\|-) [--file PATH --line N [--line-type ADDED\|REMOVED\|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]` | Posts a comment (`commented #ID`); `--file`/`--line` anchor it inline; `--reply` answers a comment; `--task` makes it a task |
+| `bbs pr comment [R] ID (--body B \| --body-file PATH\|-) [--file PATH --line N\|S-E [--line-type ADDED\|REMOVED\|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]` | Posts a comment (`commented #ID`); `--file`/`--line` anchor it inline (`S-E` a range); `--reply` answers a comment; `--task` makes it a task |
 | `bbs pr comment edit [R] ID COMMENT_ID (--body B \| --body-file PATH\|-) [--reopen] [--apply]` | Replaces the text of your own comment |
 | `bbs pr comment delete [R] ID COMMENT_ID [--apply]` | Deletes a comment or task (refused when it has replies) |
 | `bbs pr thread reopen\|resolve [R] ID ROOT_COMMENT_ID [--apply]` | Reopens or resolves a thread by its root comment |

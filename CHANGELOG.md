@@ -14,6 +14,7 @@
 - Breaking: the `(diff truncated by server...)` note of `compare --stat` and of the text diffs moved from stdout to stderr, like every other status line.
 - New `commit diff --shortstat`: the totals of one commit against its first parent.
 - A write that fails with a message-less 401 or 403 while the token works now says `forbidden: the token for USER lacks permission for this (repo admin?)` instead of `token rejected`; the rejected text stays for a token that really fails.
+- New `pr comment --line START-END` for a multi-line comment (with `--start-line-type` when the first line is on the other side); `--line` is now text, `N` or `START-END`.
 
 ## 0.1.0 (2026-12-13)
 

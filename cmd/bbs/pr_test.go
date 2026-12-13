@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -668,5 +669,78 @@ func TestPrCommentsReactions(t *testing.T) {
 	want := "#1 x " + d + " [thumbsup 2, heart 1]: hi\n  #2 y " + d + ": re\n  #3 z " + d + " [tada 1]: ok\n"
 	if out != want {
 		t.Fatalf("\n got %q\nwant %q", out, want)
+	}
+}
+
+// Shapes from the playground (~alice.example/bbs-playground, 10.2.9): the server needs
+// multilineMarker AND multilineSpan; line/lineType stay the last line of the range.
+func TestPrCommentMultilineBody(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		an   map[string]any
+	}{
+		{"added", []string{"--line", "10-15"},
+			map[string]any{"path": "a.go", "line": 15.0, "lineType": "ADDED", "fileType": "TO", "diffType": "EFFECTIVE",
+				"multilineMarker": map[string]any{"startLine": 10.0, "startLineType": "ADDED"},
+				"multilineSpan":   map[string]any{"dstSpanStart": 10.0, "dstSpanEnd": 15.0}}},
+		{"context", []string{"--line", "3-4", "--line-type", "context"},
+			map[string]any{"path": "a.go", "line": 4.0, "lineType": "CONTEXT", "fileType": "TO", "diffType": "EFFECTIVE",
+				"multilineMarker": map[string]any{"startLine": 3.0, "startLineType": "CONTEXT"},
+				"multilineSpan":   map[string]any{"dstSpanStart": 3.0, "dstSpanEnd": 4.0}}},
+		{"removed", []string{"--line", "10-15", "--line-type", "REMOVED"},
+			map[string]any{"path": "a.go", "line": 15.0, "lineType": "REMOVED", "fileType": "FROM", "diffType": "EFFECTIVE",
+				"multilineMarker": map[string]any{"startLine": 10.0, "startLineType": "REMOVED"},
+				"multilineSpan":   map[string]any{"srcSpanStart": 10.0, "srcSpanEnd": 15.0}}},
+		{"mixed", []string{"--line", "10-12", "--start-line-type", "REMOVED"},
+			map[string]any{"path": "a.go", "line": 12.0, "lineType": "ADDED", "fileType": "TO", "diffType": "EFFECTIVE",
+				"multilineMarker": map[string]any{"startLine": 10.0, "startLineType": "REMOVED"},
+				"multilineSpan":   map[string]any{"srcSpanStart": 10.0, "srcSpanEnd": 10.0, "dstSpanStart": 12.0, "dstSpanEnd": 12.0}}},
+		{"single", []string{"--line", "5"},
+			map[string]any{"path": "a.go", "line": 5.0, "lineType": "ADDED", "fileType": "TO", "diffType": "EFFECTIVE"}},
+		{"same start and end", []string{"--line", "5-5"},
+			map[string]any{"path": "a.go", "line": 5.0, "lineType": "ADDED", "fileType": "TO", "diffType": "EFFECTIVE"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, done := prServer(t, map[string]string{"POST " + prPath + "/9/comments": `{"id":345}`})
+			defer done()
+			args := append([]string{"comment", "P/r", "9", "--body", "x", "--file", "a.go", "--apply"}, tc.args...)
+			if out := runOut(t, "pr", args...); out != "commented #345\n" {
+				t.Fatalf("%q", out)
+			}
+			an := prBody(t, find(*reqs, "POST", prPath+"/9/comments"))["anchor"]
+			if !reflect.DeepEqual(an, tc.an) {
+				t.Fatalf("anchor %v\nwant %v", an, tc.an)
+			}
+		})
+	}
+	t.Run("dry run", func(t *testing.T) {
+		reqs, done := prServer(t, nil)
+		defer done()
+		out := runOut(t, "pr", "comment", "P/r", "9", "--body", "x", "--file", "a.go", "--line", "10-12", "--start-line-type", "REMOVED")
+		if out != "would comment on #9 at a.go:10(old)-12: 1 char (add --apply)\n" || find(*reqs, "POST", prPath+"/9/comments") != nil {
+			t.Fatalf("%q", out)
+		}
+	})
+}
+
+func TestPrCommentLineUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"--file", "a.go", "--line", "15-10"},
+		{"--file", "a.go", "--line", "a-b"},
+		{"--file", "a.go", "--line", "5-"},
+		{"--file", "a.go", "--line", "0-3"},
+		{"--line", "10-15"},
+		{"--file", "a.go", "--line", "5", "--start-line-type", "REMOVED"},
+		{"--file", "a.go", "--line", "5-6", "--start-line-type", "bogus"},
+	} {
+		reqs, done := prServer(t, nil)
+		_, _, err := runBoth(append([]string{"pr", "comment", "P/r", "9", "--body", "x", "--apply"}, args...)...)
+		var ue usageError
+		if !errors.As(err, &ue) || len(*reqs) != 0 {
+			t.Errorf("%v: err %v, %d requests", args, err, len(*reqs))
+		}
+		done()
 	}
 }
