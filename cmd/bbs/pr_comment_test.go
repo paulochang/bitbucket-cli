@@ -15,6 +15,9 @@ const (
 )
 
 // cvAnchored is root 13 with a multi-line anchor on the comment itself (10.2 also carries `anchor` there).
+// cvReacted is root 14 with reactions (properties.reactions[]).
+const cvReacted = `{"id":14,"version":0,"text":"nice","createdDate":1781280768647,"author":{"name":"al"},"threadResolved":false,"permittedOperations":{"editable":false},"comments":[],` + reactionsProps + `}`
+
 const cvAnchored = `{"id":13,"version":0,"text":"range","createdDate":1781280768647,"author":{"name":"al"},"threadResolved":false,"permittedOperations":{"editable":true},"comments":[],"anchor":{"path":"a.go","line":15,"lineType":"REMOVED","fileType":"FROM","multilineMarker":{"startLine":10,"startLineType":"REMOVED"}}}`
 
 func cvThread() string { return strings.Replace(cvRoot, "%REPLY%", cvReply, 1) }
@@ -34,7 +37,8 @@ func cvRoutes() map[string]string {
 		"GET " + prPath + "/9/comments/11": cvReply,
 		"GET " + prPath + "/9/comments/12": cvTask,
 		"GET " + prPath + "/9/comments/13": cvAnchored,
-		"GET " + prPath + "/9/activities":  cvActivities(cvTask, cvThread(), cvAnchored),
+		"GET " + prPath + "/9/comments/14": cvReacted,
+		"GET " + prPath + "/9/activities":  cvActivities(cvTask, cvThread(), cvAnchored, cvReacted),
 	}
 }
 
@@ -129,13 +133,14 @@ func TestPrCommentViewText(t *testing.T) {
 		{"root", "10", "id: 10\nauthor: al\ndate: " + d + "\nversion: 3\nthread-resolved: true\nresolver: bo\nresolved: " + r + "\neditable: true\n\nroot text\n"},
 		{"reply", "11", "id: 11\nauthor: bo\ndate: " + d + "\nversion: 0\nroot: 10\nthread-resolved: true\neditable: false\n\nreply text\n"},
 		{"anchored", "13", "id: 13\nauthor: al\ndate: " + d + "\nlocation: a.go:10-15 (old)\nversion: 0\nthread-resolved: false\neditable: true\n\nrange\n"},
+		{"reactions", "14", "id: 14\nauthor: al\ndate: " + d + "\nversion: 0\nthread-resolved: false\neditable: false\nreactions: thumbsup 2 (a, b); heart 1 (c)\n\nnice\n"},
 		{"task", "12", "id: 12\nauthor: al\ndate: " + d + "\nversion: 1\nthread-resolved: false\neditable: true\nseverity: BLOCKER\nstate: RESOLVED\ntask-resolver: cy " + r + "\n\ndo it\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			routes := cvRoutes()
 			// the lookup answers with the thread that holds the comment
-			routes["GET "+prPath+"/9/activities"] = cvActivities(map[string]string{"10": cvThread(), "11": cvThread(), "12": cvTask, "13": cvAnchored}[c.id])
+			routes["GET "+prPath+"/9/activities"] = cvActivities(map[string]string{"10": cvThread(), "11": cvThread(), "12": cvTask, "13": cvAnchored, "14": cvReacted}[c.id])
 			_, done := prServer(t, routes)
 			defer done()
 			out, err := cvRun(t, "P/r", "9", c.id)

@@ -1,7 +1,7 @@
 $ bbs pr comments P/r 9
 # exit 0
 # stdout
-#1 x 2026-06-12 a/b.go:12 TASK OPEN: first
+#1 x 2026-06-12 a/b.go:12 TASK OPEN [thumbsup 2]: first
   second
   #2 me 2026-06-12: reply
 # stderr

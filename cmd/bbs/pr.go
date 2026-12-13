@@ -21,12 +21,12 @@ func init() {
 pr view [PROJ/repo] ID                   key: value lines (incl. comments, tasks, diff totals, merge status), then description
 pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat|--shortstat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context); --shortstat = totals only
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
-pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line[-END]] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
+pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line[-END]] [TASK OPEN|RESOLVED] [emoticon N, ...]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft] [--apply]   (write)
 pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready] [--apply]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)"; "#N unchanged" is a nothing-to-do (stderr); reviewers: use pr reviewer   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
-pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date [location] version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
+pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date [location] version [root] thread-resolved [resolver resolved] editable [severity state task-resolver] [reactions]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen] [--apply]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr comment delete [PROJ/repo] ID COMMENT_ID [--apply]   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID [--apply]   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id"; "#id already open|resolved" is a nothing-to-do; refuses a task and a reply (pass the root id)   (write)
@@ -810,6 +810,27 @@ func prActivityLine(a map[string]any) string {
 	return s
 }
 
+type prReaction struct {
+	name  string
+	users []string
+}
+
+// prReactions reads properties.reactions[] ({emoticon:{shortcut,url}, users:[user...]}) of a comment,
+// in the server's order; reactions with no users are skipped.
+func prReactions(cm map[string]any) []prReaction {
+	var out []prReaction
+	for _, r := range prSlice(prMap(cm, "properties"), "reactions") {
+		var users []string
+		for _, u := range prSlice(r, "users") {
+			users = append(users, str(u, "name"))
+		}
+		if name := str(r, "emoticon", "shortcut"); name != "" && len(users) > 0 {
+			out = append(out, prReaction{name, users})
+		}
+	}
+	return out
+}
+
 // prLocation renders a comment anchor as path[:LINE[-END]][ (old)][ (outdated)]. The anchor's
 // line is the last line of a range; multilineMarker.startLine is the first (10.2, built from the
 // spec: assumed, not verified live). Sides: the end is old when fileType is FROM, the start when
@@ -879,6 +900,13 @@ func prWriteComment(b *strings.Builder, cm map[string]any, depth int, anchor map
 		head += " TASK " + st
 	} else if r, _ := cm["threadResolved"].(bool); r && depth == 0 {
 		head += " [resolved]"
+	}
+	if rs := prReactions(cm); len(rs) > 0 {
+		var parts []string
+		for _, r := range rs {
+			parts = append(parts, r.name+" "+strconv.Itoa(len(r.users)))
+		}
+		head += " [" + strings.Join(parts, ", ") + "]"
 	}
 	text := strings.TrimRight(strings.ReplaceAll(str2(cm, "text"), "\r\n", "\n"), "\n")
 	lines := strings.Split(text, "\n")
@@ -1566,6 +1594,13 @@ func prCommentView(args []string) error {
 		}
 	case st == "PENDING": // draft review comment
 		pairs = append(pairs, "state", st)
+	}
+	if rs := prReactions(cm); len(rs) > 0 {
+		var parts []string
+		for _, r := range rs {
+			parts = append(parts, r.name+" "+strconv.Itoa(len(r.users))+" ("+strings.Join(r.users, ", ")+")")
+		}
+		pairs = append(pairs, "reactions", strings.Join(parts, "; "))
 	}
 	kv(pairs...)
 	// Only the end is trimmed: leading indentation (a code block) is content.

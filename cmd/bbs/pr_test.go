@@ -647,3 +647,26 @@ func TestPrCommentsMultiline(t *testing.T) {
 		})
 	}
 }
+
+// Reactions are properties.reactions[] of {emoticon:{shortcut,url}, users:[...]} (measured live, ACME #4711).
+const reactionsProps = `"properties":{"reactions":[` +
+	`{"emoticon":{"shortcut":"thumbsup","url":"https://x/u.png"},"users":[{"name":"a"},{"name":"b"}]},` +
+	`{"emoticon":{"shortcut":"heart","url":"https://x/h.png"},"users":[{"name":"c"}]}]}`
+
+func TestPrCommentsReactions(t *testing.T) {
+	acts := `{"isLastPage":true,"values":[{"action":"COMMENTED","commentAction":"ADDED","createdDate":1,"comment":{"id":1,"text":"hi","createdDate":1,"author":{"name":"x"},` + reactionsProps + `,
+	"comments":[{"id":2,"text":"re","createdDate":1,"author":{"name":"y"},"properties":{"reactions":[]}},
+	{"id":3,"text":"ok","createdDate":1,"author":{"name":"z"},"properties":{"reactions":[{"emoticon":{"shortcut":"tada"},"users":[{"name":"a"}]}]}}]}}]}`
+	_, done := prServer(t, map[string]string{"GET " + prPath + "/9/activities": acts})
+	defer done()
+	out := capture(func() {
+		if err := prComments([]string{"P/r", "9"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	d := day(1)
+	want := "#1 x " + d + " [thumbsup 2, heart 1]: hi\n  #2 y " + d + ": re\n  #3 z " + d + " [tada 1]: ok\n"
+	if out != want {
+		t.Fatalf("\n got %q\nwant %q", out, want)
+	}
+}

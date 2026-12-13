@@ -144,7 +144,7 @@ var goldenCases = []struct {
 	{"pr_comments", []string{"pr", "comments", "P/r", "9"}, func(t *testing.T) {
 		prServer(t, map[string]string{"GET " + prPath + "/9/activities": `{"isLastPage":true,"values":[
 			{"action":"COMMENTED","commentAction":"ADDED","createdDate":1781280768100,"comment":{"id":1,"text":"first\nsecond","severity":"BLOCKER","state":"OPEN","createdDate":1781280768100,"author":{"name":"x"},
-			"anchor":{"path":"a/b.go","line":12},"comments":[{"id":2,"text":"reply","createdDate":1781280768500,"author":{"name":"me"}}]}}]}`})
+			"anchor":{"path":"a/b.go","line":12},"properties":{"reactions":[{"emoticon":{"shortcut":"thumbsup"},"users":[{"name":"a"},{"name":"b"}]}]},"comments":[{"id":2,"text":"reply","createdDate":1781280768500,"author":{"name":"me"}}]}}]}`})
 	}},
 	{"commit_list", []string{"commit", "list", "P/r"}, func(t *testing.T) {
 		newFake(t, map[string]string{rb + "/commits": `{"values":[` +
