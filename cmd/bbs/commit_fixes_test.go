@@ -222,3 +222,37 @@ func TestCompareJSONEmptyListsStayLists(t *testing.T) {
 		t.Errorf("%s", out)
 	}
 }
+
+// compare/diff-stats-summary has the same inverted from/to as /compare (live, 10.2.9):
+// bbs --from BASE --to TIP must send from=TIP&to=BASE.
+func TestCompareShortstat(t *testing.T) {
+	f := newFake(t, map[string]string{
+		rb + "/compare/diff-stats-summary":          summaryBody,
+		rb + "/compare/diff-stats-summary/dir/a.md": `{"filesChanged":1,"totalDeletions":5,"totalInsertions":10}`,
+	})
+	base := []string{"compare", "P/r", "--from", "main", "--to", "HEAD", "--shortstat"}
+	out, se, err := runBoth(base...)
+	if err != nil || out != "6 files, +72 -19\n" || se != "" {
+		t.Fatalf("%q %q %v", out, se, err)
+	}
+	if !f.saw("/compare/diff-stats-summary?from=HEAD&to=main") {
+		t.Fatalf("from/to not swapped: %v", f.reqs)
+	}
+	out, _, err = runBoth(append(base, "--path", "dir/a.md")...)
+	if err != nil || out != "1 files, +10 -5\n" || !f.saw("/compare/diff-stats-summary/dir/a.md?from=HEAD&to=main") {
+		t.Fatalf("%q %v %v", out, err, f.reqs)
+	}
+	out, _, err = runBoth(append(base, "--json")...)
+	if err != nil || out != `{"files":6,"added":72,"deleted":19}`+"\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	out, _, err = runBoth(append(base, "--raw")...)
+	if err != nil || out != summaryBody+"\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	for _, extra := range [][]string{{"--commits"}, {"--files"}, {"--stat"}, {"--diff"}, {"--context", "1"}} {
+		if _, _, err := runBoth(append(base, extra...)...); !isUsage(err) {
+			t.Errorf("%v: want usage error, got %v", extra, err)
+		}
+	}
+}

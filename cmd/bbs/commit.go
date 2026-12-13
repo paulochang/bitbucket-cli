@@ -18,7 +18,7 @@ func init() {
 	register(cmd{name: "commit", order: 60, usage: "commit list [PROJ/repo] [--branch REF] [--since REF] [--path P] [--no-merges]   HASH, DATE, AUTHOR, MESSAGE\n" +
 		"commit view [PROJ/repo] HASH          header lines, then changed files as 'TYPE PATH'\n" +
 		"commit diff [PROJ/repo] HASH [--path P] [--context N]   unified diff vs first parent", run: commitMain})
-	register(cmd{name: "compare", order: 61, usage: "compare [PROJ/repo] --from BASE --to TIP [--commits|--files|--stat|--diff [--path P] [--context N]]   commits+files (default, each capped at --limit; page one with --commits/--files --start N), per-file +/- counts (--stat, like pr diff --stat), or unified diff of what TIP adds over BASE", run: compareMain})
+	register(cmd{name: "compare", order: 61, usage: "compare [PROJ/repo] --from BASE --to TIP [--commits|--files|--stat|--shortstat [--path P]|--diff [--path P] [--context N]]   commits+files (default, each capped at --limit; page one with --commits/--files --start N), per-file +/- counts (--stat, like pr diff --stat), totals only (--shortstat), or unified diff of what TIP adds over BASE", run: compareMain})
 }
 
 func commitMain(args []string) error {
@@ -273,6 +273,7 @@ func compareMain(args []string) error {
 	to := fs.String("to", "", "tip ref/hash (required)")
 	stat := fs.Bool("stat", false, "changed files only")
 	diff := fs.Bool("diff", false, "unified diff")
+	short := fs.Bool("shortstat", false, "totals only")
 	commitsOnly := fs.Bool("commits", false, "commits list only, paged with --limit/--start")
 	filesOnly := fs.Bool("files", false, "changed-files list only, paged with --limit/--start")
 	path := fs.String("path", "", "with --diff: restrict to one file")
@@ -287,20 +288,23 @@ func compareMain(args []string) error {
 			ctxSet = true
 		}
 	})
-	if !*diff && (*path != "" || ctxSet) {
-		return usageError("compare: --path and --context need --diff")
+	if *short && ctxSet {
+		return usageError("compare: --shortstat can't be combined with --context")
+	}
+	if !*diff && !*short && (*path != "" || ctxSet) {
+		return usageError("compare: --path and --context need --diff (--path also works with --shortstat)")
 	}
 	if *from == "" || *to == "" {
 		return usageError("compare: --from and --to are required")
 	}
 	modes := 0
-	for _, m := range []bool{*stat, *diff, *commitsOnly, *filesOnly} {
+	for _, m := range []bool{*stat, *diff, *short, *commitsOnly, *filesOnly} {
 		if m {
 			modes++
 		}
 	}
 	if modes > 1 {
-		return usageError("compare: --commits, --files, --stat and --diff are mutually exclusive")
+		return usageError("compare: --commits, --files, --stat, --shortstat and --diff are mutually exclusive")
 	}
 	// default mode shows two lists, which one --start cannot page
 	if modes == 0 && pg.start != 0 {
@@ -317,6 +321,13 @@ func compareMain(args []string) error {
 	// the API names are inverted vs. git: `from` is the tip, `to` the base.
 	q := url.Values{"from": {*to}, "to": {*from}}
 	cmp := r.base() + "/compare"
+	if *short {
+		ep := cmp + "/diff-stats-summary"
+		if p := cleanPath(*path); p != "" {
+			ep += "/" + escPath(p)
+		}
+		return printShortstat(c, cl, ep, q)
+	}
 	if *diff {
 		q.Set("contextLines", strconv.Itoa(*ctx))
 		ep := cmp + "/diff"
