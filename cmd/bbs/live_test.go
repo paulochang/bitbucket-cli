@@ -780,3 +780,137 @@ func TestLiveErrorPaths(t *testing.T) {
 		}
 	})
 }
+
+// lastLine is the last non-empty line of out ("" for none).
+func lastLine(out string) string {
+	ls := lines(out)
+	if len(ls) == 0 {
+		return ""
+	}
+	return ls[len(ls)-1]
+}
+
+// diffTotals counts a unified diff the way the server's diff-stats-summary does:
+// files, and the added and deleted lines inside hunks.
+func diffTotals(diff string) (files, added, deleted int) {
+	inHunk := false
+	for _, l := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "diff --git "):
+			files++
+			inHunk = false
+		case strings.HasPrefix(l, "@@"):
+			inHunk = true
+		case inHunk && strings.HasPrefix(l, "+"):
+			added++
+		case inHunk && strings.HasPrefix(l, "-"):
+			deleted++
+		}
+	}
+	return
+}
+
+// 0.2.0: --shortstat prints the totals from one diff-stats-summary request, and they equal the
+// totals line of --stat (pr diff, compare) or the counts of the unified diff (commit diff).
+func TestLiveShortstat(t *testing.T) {
+	requireLive(t)
+	f := liveFix()
+	t.Run("pr diff", func(t *testing.T) {
+		stat := lastLine(ok(t, "pr", "diff", f.repo, f.pr, "--stat"))
+		short := strings.TrimSpace(ok(t, "pr", "diff", f.repo, f.pr, "--shortstat"))
+		if !reTotals.MatchString(short) || short != stat {
+			t.Errorf("--shortstat %q, --stat totals %q", short, stat)
+		}
+		if r := bbs(t, "pr", "diff", f.repo, f.pr, "--shortstat", "--stat"); r.code != 2 {
+			t.Errorf("--shortstat with --stat: exit %d, want 2", r.code)
+		}
+	})
+	t.Run("compare", func(t *testing.T) {
+		rows, _ := table(t, ok(t, "branch", "list", f.repo, "--limit", "10"), "NAME", "COMMIT")
+		checked := 0
+		for _, r := range rows {
+			if strings.HasSuffix(r[0], "*") || checked == 3 {
+				continue
+			}
+			stat := lastLine(ok(t, "compare", f.repo, "--from", "main", "--to", r[0], "--stat"))
+			short := strings.TrimSpace(ok(t, "compare", f.repo, "--from", "main", "--to", r[0], "--shortstat"))
+			if stat == "" { // no diff: both say `no results`
+				if short != "" {
+					t.Errorf("compare main..%s: --stat empty but --shortstat %q", r[0], short)
+				}
+				continue
+			}
+			checked++
+			if short != stat {
+				t.Errorf("compare main..%s: --shortstat %q, --stat totals %q", r[0], short, stat)
+			}
+		}
+		if checked == 0 {
+			t.Skip("no branch differs from main")
+		}
+	})
+	t.Run("commit diff", func(t *testing.T) {
+		rows, _ := table(t, ok(t, "commit", "list", f.repo, "--limit", "5"), "HASH", "DATE", "AUTHOR", "MESSAGE")
+		checked := 0
+		for _, r := range rows {
+			diff := ok(t, "commit", "diff", f.repo, r[0])
+			files, added, deleted := diffTotals(diff)
+			if files == 0 {
+				continue
+			}
+			checked++
+			short := strings.TrimSpace(ok(t, "commit", "diff", f.repo, r[0], "--shortstat"))
+			want := fmt.Sprintf("%d files, +%d -%d", files, added, deleted)
+			if short != want {
+				t.Errorf("commit %s: --shortstat %q, counted %q", r[0], short, want)
+			}
+			if checked == 2 {
+				return
+			}
+		}
+		if checked == 0 {
+			t.Skip("none of the latest commits has a diff")
+		}
+	})
+}
+
+// 0.2.0: pr view reads withProperties, so it shows the comment and task counts.
+func TestLivePrViewProperties(t *testing.T) {
+	requireLive(t)
+	f := liveFix()
+	for _, p := range [][2]string{{f.repo, f.pr}, {f.cmtRepo, f.cmtPR}} {
+		m := liveKV(ok(t, "pr", "view", p[0], p[1]))
+		if !regexp.MustCompile(`^\d+$`).MatchString(m["comments"]) {
+			t.Errorf("%s #%s: comments = %q, want a number", p[0], p[1], m["comments"])
+		}
+		if !regexp.MustCompile(`^\d+ open, \d+ resolved$`).MatchString(m["tasks"]) {
+			t.Errorf("%s #%s: tasks = %q, want `N open, M resolved`", p[0], p[1], m["tasks"])
+		}
+		if d := m["diff"]; d != "" && !reTotals.MatchString(d) {
+			t.Errorf("%s #%s: diff = %q", p[0], p[1], d)
+		}
+	}
+}
+
+// 0.2.0: the repo-configuration reads answer exit 0 with `no results` or rows, whatever the repo's settings.
+func TestLiveRepoSettingsReads(t *testing.T) {
+	requireLive(t)
+	f := liveFix()
+	t.Run("build required", func(t *testing.T) {
+		rows, _ := table(t, ok(t, "build", "required", f.cmtRepo), "ID", "KEYS", "REF", "EXEMPT", "PR", "QUEUE")
+		for _, r := range rows {
+			if (r[4] != "yes" && r[4] != "no") || (r[5] != "yes" && r[5] != "no") {
+				t.Errorf("bad PR/QUEUE in %q", r)
+			}
+		}
+	})
+	t.Run("repo default-tasks", func(t *testing.T) {
+		table(t, ok(t, "repo", "default-tasks", f.cmtRepo), "ID", "SOURCE", "TARGET", "DESCRIPTION")
+	})
+	t.Run("repo default-tasks --project", func(t *testing.T) {
+		table(t, ok(t, "repo", "default-tasks", "--project", f.proj), "ID", "SOURCE", "TARGET", "DESCRIPTION")
+	})
+	t.Run("repo merge-queue", func(t *testing.T) {
+		table(t, ok(t, "repo", "merge-queue", f.cmtRepo), "ID", "BRANCH", "ENABLED", "MAX")
+	})
+}
