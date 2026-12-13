@@ -1361,7 +1361,7 @@ func prComment(args []string) error {
 	post := func() error {
 		err := cl.Post(base+"/comments", body, &out)
 		if err != nil && *reply > 0 {
-			err = prDiagnoseResolved(cl, base, strconv.Itoa(*reply), err, true)
+			err = prDiagnoseResolved(cl, base, strconv.Itoa(*reply), err)
 		}
 		return err
 	}
@@ -1433,10 +1433,9 @@ func prRepoID(base string) (spec, id string) {
 // prDiagnoseResolved explains a 400 on a write into the thread of comment cid:
 // a resolved thread rejects new replies (observed: an HTML 400 with no message).
 // It reads cid, which reports its thread's state, and names the root when the
-// thread is resolved; hasReopen adds the --reopen hint for commands that have
-// the flag. Any other error, a 400 on an open thread and a failed diagnosis
+// thread is resolved. Any other error, a 400 on an open thread and a failed diagnosis
 // included, comes back unchanged.
-func prDiagnoseResolved(cl *client.Client, base, cid string, err error, hasReopen bool) error {
+func prDiagnoseResolved(cl *client.Client, base, cid string, err error) error {
 	var ae *client.Error
 	if !errors.As(err, &ae) || ae.Status != 400 {
 		return err
@@ -1452,11 +1451,7 @@ func prDiagnoseResolved(cl *client.Client, base, cid string, err error, hasReope
 	if rerr != nil {
 		return err
 	}
-	msg := "thread #" + str(root, "id") + " is resolved; reopen it with bbs pr thread reopen"
-	if hasReopen {
-		msg += " or pass --reopen"
-	}
-	return prWrapErr(msg, err)
+	return prWrapErr("thread #"+str(root, "id")+" is resolved; reopen it with bbs pr thread reopen or pass --reopen", err)
 }
 
 // prMsgError is an error that prints as msg but keeps err in its chain, so
@@ -1869,7 +1864,7 @@ func prCommentDelete(args []string) error {
 	del := func() error {
 		err := cl.Delete(base+"/comments/"+cid, url.Values{"version": {strconv.FormatFloat(v, 'f', -1, 64)}}, nil)
 		if !*reopen {
-			err = prDiagnoseResolved(cl, base, cid, err, true)
+			err = prDiagnoseResolved(cl, base, cid, err)
 		}
 		if err = prMapWriteErr(err, cid, "can't delete #"+cid); err != nil {
 			return err

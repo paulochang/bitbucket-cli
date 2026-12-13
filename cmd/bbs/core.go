@@ -521,8 +521,8 @@ func repoDefaultTaskDelete(args []string) error {
 
 // repoMergeQueue is repo merge-queue: the merge-queue settings of a repo, read from the
 // undocumented GET /rest/merge-queue/latest/projects/P/repos/R/settings (found on the playground).
-// The answer is a list of {id, enabled, maxConcurrentItems, branchMatcher}; whether it comes as a
-// page ({values}), a bare array or one bare object was not recorded, so all three are read.
+// The answer is a page, {values:[{id, enabled, maxConcurrentItems, branchMatcher{id, displayId,
+// type{id, name}, active}}]} (observed on the playground), read with every page.
 func repoMergeQueue(args []string) error {
 	fs, c := newFlags("repo merge-queue")
 	pos, err := parse(fs, args)
@@ -537,36 +537,9 @@ func repoMergeQueue(args []string) error {
 	if err != nil {
 		return err
 	}
-	var items []json.RawMessage
-	for start := 0; ; {
-		var v any
-		if err := cl.Get(r.rest("merge-queue")+"/settings", url.Values{"start": {fmt.Sprint(start)}, "limit": {"100"}}, &v); err != nil {
-			return err
-		}
-		var more bool
-		var list []any
-		switch x := v.(type) {
-		case []any:
-			list = x
-		case map[string]any:
-			if vals, ok := x["values"].([]any); ok {
-				list = vals
-				if last, _ := x["isLastPage"].(bool); !last && len(vals) > 0 {
-					if n, ok := x["nextPageStart"].(float64); ok && int(n) > start {
-						start, more = int(n), true
-					}
-				}
-			} else if len(x) > 0 {
-				list = []any{x}
-			}
-		}
-		for _, it := range list {
-			b, _ := json.Marshal(it)
-			items = append(items, b)
-		}
-		if !more {
-			break
-		}
+	items, _, err := cl.GetPaged(r.rest("merge-queue")+"/settings", nil, 0, 0)
+	if err != nil {
+		return err
 	}
 	if done, err := c.emitList(items, nil); done || err != nil {
 		return err
