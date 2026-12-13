@@ -1069,7 +1069,7 @@ func prCreate(args []string) error {
 	}
 	var out map[string]any
 	if err := cl.Post(base+"/pull-requests", body, &out); err != nil {
-		return err
+		return prDiagnoseReviewers(cl, cands, err)
 	}
 	href := ""
 	if l := prSlice(prMap(out, "links"), "self"); len(l) > 0 {
@@ -2463,6 +2463,42 @@ func prMerge(args []string) error {
 		}
 		return prDone(c, "merged #"+id, out)
 	})
+}
+
+// prDiagnoseReviewers explains the message-less 409 a create gets for a reviewer that does
+// not exist (10.2.9): each explicit reviewer is looked up, and the unknown ones are named.
+// Copied reviewers are real users, and the author given as a reviewer is dropped by the
+// server without an error. If every user exists, or a lookup fails, the error stays.
+func prDiagnoseReviewers(cl *client.Client, cands []prCand, err error) error {
+	var ae *client.Error
+	if !errors.As(err, &ae) || ae.Status != 409 || len(ae.Messages) > 0 {
+		return err
+	}
+	var missing []string
+	for _, cd := range cands {
+		if cd.copied != nil {
+			continue
+		}
+		vals, _, lerr := cl.GetPaged(client.API+"/users", url.Values{"filter": {cd.name}}, 100, 0)
+		if lerr != nil {
+			return err
+		}
+		found := false
+		for _, v := range vals {
+			u := decode(v)
+			if strings.EqualFold(str(u, "name"), cd.name) || strings.EqualFold(str(u, "slug"), cd.name) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, cd.name)
+		}
+	}
+	if len(missing) == 0 {
+		return err
+	}
+	return prWrapErr("no such user: "+strings.Join(missing, ", "), err)
 }
 
 // prDiagnoseMerge explains a failed merge POST; the proxy replaces the server's

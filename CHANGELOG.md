@@ -39,6 +39,7 @@
 - Long forms: `--numbers`, `--recursive` and `--long` next to `-n`, `-r` and `-l`.
 - Breaking: status lines go to stderr in every mode, and stdout carries records only. The more-hint `(more: --start N)` moved from stdout to stderr, and `nothing to do: ...` and `warning: ...` are stderr lines (exit 0). Scripts that read the hint from stdout must read stderr.
 - Breaking: an empty list prints nothing on stdout (no header line) and `no results` on stderr, exit 0 (`no results: PART` when only one part of the output is empty); `--json` and `--raw` still print `[]`.
+- `pr create` with an unknown `--reviewer` explains the server's message-less 409 (`no such user: X`); the author as a reviewer is dropped by the server without an error.
 - `pr edit --description ""` (or an empty `--description-file`) clears the description; a flag left out keeps it.
 - `pr edit`, merge and decline report `nothing to do: ...` on stderr when there is nothing to change (an unchanged PR, an already merged or declined PR).
 - `pr comment edit --reopen`: when the final resolve fails, the error says the edit landed and gives the `pr thread resolve` command.

@@ -294,3 +294,49 @@ func TestPrEditClearDescriptionBothFlags(t *testing.T) {
 		t.Fatalf("%v %v", err, *reqs)
 	}
 }
+
+// The server answers a create with an unknown reviewer with a message-less 409 (10.2.9);
+// the explicit reviewers are looked up to say which one it is.
+func TestPrCreateUnknownReviewer(t *testing.T) {
+	routes := func(users string) map[string][]seqResp {
+		return map[string][]seqResp{
+			"GET /rest/api/1.0/projects/P/repos/r/default-branch": {{200, `{"id":"refs/heads/main"}`}},
+			"POST " + prPath:          {{409, ``}},
+			"GET /rest/api/1.0/users": {{200, users}},
+		}
+	}
+	args := []string{"P/r", "--from", "f", "--title", "T", "--reviewer", "alice", "--reviewer", "ZED", "--apply"}
+	reqs, done := prSeqServer(t, routes(`{"isLastPage":true,"values":[{"name":"alice","slug":"alice"},{"name":"zedd","slug":"zedd"}]}`))
+	err := prCreate(args)
+	done()
+	var ce *client.Error
+	if err == nil || !strings.HasPrefix(err.Error(), "no such user: ZED") || !errors.As(err, &ce) || ce.Status != 409 {
+		t.Fatalf("%v %+v", err, *reqs)
+	}
+	if n := 0; true {
+		for _, r := range *reqs {
+			if r.path == "/rest/api/1.0/users" {
+				n++
+			}
+		}
+		if n != 2 {
+			t.Fatalf("%d user lookups: %v", n, *reqs)
+		}
+	}
+	// Every reviewer exists: the server's 409 stays as it is.
+	_, done = prSeqServer(t, routes(`{"isLastPage":true,"values":[{"name":"alice","slug":"alice"},{"name":"zed","slug":"zed"}]}`))
+	err = prCreate(args)
+	done()
+	if err == nil || strings.Contains(err.Error(), "no such user") || !errors.As(err, &ce) {
+		t.Fatalf("%v", err)
+	}
+	// A failing lookup keeps the raw error too.
+	r := routes(``)
+	delete(r, "GET /rest/api/1.0/users")
+	_, done = prSeqServer(t, r)
+	err = prCreate(args)
+	done()
+	if err == nil || strings.Contains(err.Error(), "no such user") {
+		t.Fatalf("%v", err)
+	}
+}
