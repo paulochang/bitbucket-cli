@@ -293,6 +293,10 @@ func reqBuildRead(cl *client.Client, r repo, id string) (map[string]any, error) 
 	return nil, nil
 }
 
+// errNeitherRequired: the server answers 400 for a condition required for neither pull
+// requests nor the merge queue (observed on 10.2.9), so it is refused before any write.
+var errNeitherRequired = usageError("a required build must be required for pull requests or the merge queue (not --pr=false with --queue=false)")
+
 // buildRequiredAdd is build required add. The server needs a non-empty buildParentKeys (400
 // otherwise) and defaults both requiredFor* flags to true; a flag that is not given is not sent.
 func buildRequiredAdd(args []string) error {
@@ -320,6 +324,9 @@ func buildRequiredAdd(args []string) error {
 	ref, err := refMatcherArg("--ref", f.ref)
 	if err != nil {
 		return err
+	}
+	if f.pr.set && f.que.set && !f.pr.val && !f.que.val {
+		return errNeitherRequired
 	}
 	body := map[string]any{"buildParentKeys": []string(f.keys), "refMatcher": ref}
 	sent := ""
@@ -382,6 +389,9 @@ func buildRequiredEdit(args []string) error {
 	if err := f.checkKeys(); err != nil {
 		return err
 	}
+	if f.pr.set && f.que.set && !f.pr.val && !f.que.val {
+		return errNeitherRequired
+	}
 	var ref, exempt map[string]any
 	if f.ref != "" {
 		if ref, err = refMatcherArg("--ref", f.ref); err != nil {
@@ -437,6 +447,9 @@ func buildRequiredEdit(args []string) error {
 	if f.que.set && f.que.val != (cur["requiredForMergeQueue"] == true) {
 		body["requiredForMergeQueue"] = f.que.val
 		changed = append(changed, "queue")
+	}
+	if body["requiredForPullRequest"] == false && body["requiredForMergeQueue"] == false {
+		return errNeitherRequired
 	}
 	if len(changed) == 0 {
 		return prNoop(c, "required build #"+id+" unchanged", cur)

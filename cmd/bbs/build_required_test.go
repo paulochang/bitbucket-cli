@@ -107,6 +107,8 @@ func TestBuildRequiredWrites(t *testing.T) {
 			`{"buildParentKeys":["a"],"refMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}},"requiredForPullRequest":true,"requiredForMergeQueue":false}`, false},
 		{"add dry run shows sent fields", []string{"add", "P/r", "--key", "a", "--ref", "any", "--queue=false"},
 			nil, "would add required build a on any, queue=false (add --apply)\n", "", "", "", "", false},
+		{"add neither pr nor queue", []string{"add", "P/r", "--key", "a", "--ref", "any", "--pr=false", "--queue=false", "--apply"}, nil, "", "", "", "", "", true},
+		{"edit neither pr nor queue given", []string{"edit", "P/r", "7", "--pr=false", "--queue=false", "--apply"}, nil, "", "", "", "", "", true},
 		{"add old yes is rejected", []string{"add", "P/r", "--key", "a", "--ref", "any", "--pr=yes", "--apply"}, nil, "", "", "", "", "", true},
 		{"edit bare queue", []string{"edit", "P/r", "7", "--queue", "--apply"},
 			map[string][]seqResp{"GET " + brConds: {{200, brList}}, "PUT " + brCond + "/7": {{200, brOne}}},
@@ -125,10 +127,10 @@ func TestBuildRequiredWrites(t *testing.T) {
 			map[string][]seqResp{"GET " + brConds: {{200, brList}}, "PUT " + brCond + "/7": {{200, brOne}}},
 			"edited required build #7\n", "", "PUT", brCond + "/7",
 			`{"buildParentKeys":["bbs-ci"],"refMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}},"requiredForPullRequest":true,"requiredForMergeQueue":false}`, false},
-		{"edit exempt", []string{"edit", "P/r", "7", "--exempt", "branch:other", "--pr=false", "--apply"},
+		{"edit exempt", []string{"edit", "P/r", "7", "--exempt", "branch:other", "--pr=false", "--queue=true", "--apply"},
 			map[string][]seqResp{"GET " + brConds: {{200, brList}}, "PUT " + brCond + "/7": {{200, brOne}}},
 			"edited required build #7\n", "", "PUT", brCond + "/7",
-			`{"buildParentKeys":["bbs-ci"],"refMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}},"exemptRefMatcher":{"id":"refs/heads/other","type":{"id":"BRANCH"}},"requiredForPullRequest":false,"requiredForMergeQueue":false}`, false},
+			`{"buildParentKeys":["bbs-ci"],"refMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}},"exemptRefMatcher":{"id":"refs/heads/other","type":{"id":"BRANCH"}},"requiredForPullRequest":false,"requiredForMergeQueue":true}`, false},
 		{"edit unchanged", []string{"edit", "P/r", "7", "--ref", "branch:main", "--key", "bbs-ci", "--queue=false", "--apply"},
 			map[string][]seqResp{"GET " + brConds: {{200, brList}}},
 			"", "nothing to do: required build #7 unchanged\n", "", "", "", false},
@@ -203,5 +205,21 @@ func TestBuildRequiredWrites(t *testing.T) {
 				t.Fatalf("body %s\nwant %s", writes[0].body, tc.body)
 			}
 		})
+	}
+}
+
+// The current condition 7 is PR true, queue false: turning PR off would leave neither.
+func TestBuildRequiredEditResultingNeither(t *testing.T) {
+	reqs, done := prSeqServer(t, map[string][]seqResp{"GET " + brConds: {{200, brList}}})
+	defer done()
+	_, _, err := runBoth("build", "required", "edit", "P/r", "7", "--pr=false", "--apply")
+	var ue usageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err %v", err)
+	}
+	for _, r := range *reqs {
+		if r.method != "GET" {
+			t.Fatalf("a write was sent: %v", r)
+		}
 	}
 }
