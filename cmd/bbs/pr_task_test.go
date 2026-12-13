@@ -152,22 +152,17 @@ func TestPrTaskPutErrors(t *testing.T) {
 
 func TestPrTaskDiagnosis(t *testing.T) {
 	html400 := seqResp{400, `<html><body>Bad Request</body></html>`}
-	t.Run("task in a resolved thread", func(t *testing.T) {
+	// A task PUT works inside a resolved thread (observed), so a 400 is never explained as one.
+	t.Run("task 400 keeps the error", func(t *testing.T) {
 		task := tkTask("OPEN", 1, true)
-		root := strings.Replace(cvRoot, "%REPLY%", task, 1)
 		reqs, done := prSeqServer(t, map[string][]seqResp{
-			"GET " + tkCm:                     {{200, task}},
-			"PUT " + tkCm:                     {html400},
-			"GET " + prPath + "/9/activities": {{200, cvActivities(root)}},
+			"GET " + tkCm: {{200, task}},
+			"PUT " + tkCm: {html400},
 		})
 		defer done()
 		_, err := tkRun("resolve", "P/r", "9", "12")
-		want := "thread #10 is resolved; reopen it with bbs pr thread reopen"
-		if err == nil || err.Error() != want || errors.As(err, new(usageError)) {
-			t.Fatal(err)
-		}
-		if ceMethods(*reqs) != "GET,PUT,GET,GET" {
-			t.Fatal(ceMethods(*reqs))
+		if err == nil || !strings.Contains(err.Error(), "HTTP 400") || strings.Contains(err.Error(), "resolved;") || ceMethods(*reqs) != "GET,PUT" {
+			t.Fatal(err, ceMethods(*reqs))
 		}
 	})
 	t.Run("task in an open thread keeps the error", func(t *testing.T) {

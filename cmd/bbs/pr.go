@@ -2008,7 +2008,6 @@ func prTaskSet(args []string, want string) error {
 	s.put = func(cl *client.Client, base, cid string, cm map[string]any, out *map[string]any) error {
 		err := prPutVersioned(cl, base, cid, cm, map[string]any{"state": want}, "change its task", out)
 		if err != nil {
-			err = prDiagnoseResolved(cl, base, cid, err, false)
 			return prMapWriteErr(err, cid, "can't "+s.verb+" task #"+cid)
 		}
 		return nil
@@ -2678,29 +2677,21 @@ func prDiagnoseEmoticon(cl *client.Client, emo string, err error) error {
 	return prWrapErr(msg, err)
 }
 
-// prEmoticonNames reads the shortcuts of the emoticon search answer. Its shape was not
-// seen live, so a bare array and {"values":[...]} are both accepted, and an item may be
-// a string, {"shortcut"} or {"emoticon":{"shortcut"}}.
+// prEmoticonNames reads the shortcuts of the emoticon search answer: a page whose values
+// are {shortcut, url} (observed on 10.2.9: {"size","limit","isLastPage","values","start"}).
 func prEmoticonNames(data []byte) []string {
-	var v any
-	if json.Unmarshal(data, &v) != nil {
+	var page struct {
+		Values []struct {
+			Shortcut string `json:"shortcut"`
+		} `json:"values"`
+	}
+	if json.Unmarshal(data, &page) != nil {
 		return nil
 	}
-	items, _ := v.([]any)
-	if m, ok := v.(map[string]any); ok {
-		items, _ = m["values"].([]any)
-	}
 	var out []string
-	for _, it := range items {
-		switch x := it.(type) {
-		case string:
-			out = append(out, x)
-		case map[string]any:
-			if n := str(x, "shortcut"); n != "" {
-				out = append(out, n)
-			} else if n := str(x, "emoticon", "shortcut"); n != "" {
-				out = append(out, n)
-			}
+	for _, v := range page.Values {
+		if v.Shortcut != "" {
+			out = append(out, v.Shortcut)
 		}
 	}
 	return out

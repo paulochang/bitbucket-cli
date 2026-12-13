@@ -14,7 +14,7 @@ Purpose: server behaviour that explains odd results, and what is untested or uns
 
 ## Known gaps
 
-- Write commands (and `api post|put|delete`) are covered by `httptest` tests only, never run against the live server; the live suite refuses them.
+- Write commands (and `api post|put|delete`) are covered by `httptest` tests and, since 0.2.0, run against the playground repo `~alice.example/bbs-playground` only; the live suite refuses them. What needs another user (approvals after `pr edit`, a real reviewer DELETE, an inactive reviewer) or a shared project (project-level default-task writes) is untested.
 - Untested live because the fixture repo lacks the data: `build status` and `tag list` with results (only an empty result was seen), and a user whose slug differs from the username (only `httptest`).
 - No `branch list --details`.
 - `compare --diff` is rendered client-side from JSON (the server returns 406 for text there) and omits "No newline at end of file"; `pr diff` and `commit diff` are the server's own text diff.

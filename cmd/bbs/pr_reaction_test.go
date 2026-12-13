@@ -99,7 +99,7 @@ func TestPrReactionUnknownEmoticon(t *testing.T) {
 	routes := map[string][]seqResp{
 		"GET " + rxCm:                  {{200, rxBody}},
 		"PUT " + rxLikes + "thumbsp":   {{400, rx400}},
-		"GET " + rxSearch:              {{200, `[{"shortcut":"thumbsup"},{"shortcut":"thumbsdown"},{"shortcut":"thumbs_up"},{"shortcut":"x4"}]`}},
+		"GET " + rxSearch:              {{200, `{"size":4,"limit":25,"isLastPage":true,"values":[{"shortcut":"thumbsup","url":"u"},{"shortcut":"thumbsdown","url":"u"},{"shortcut":"thumbs_up","url":"u"},{"shortcut":"x4","url":"u"}],"start":0}`}},
 		"PUT " + rxLikes + "zzzzzzzzz": {{400, rx400}},
 	}
 	reqs, done := prSeqServer(t, routes)
@@ -119,14 +119,15 @@ func TestPrReactionUnknownEmoticon(t *testing.T) {
 	}
 }
 
-func TestPrReactionSearchShapes(t *testing.T) {
-	for name, body := range map[string]string{
-		"values":   `{"values":[{"shortcut":"a1"},{"shortcut":"a2"}]}`,
-		"emoticon": `[{"emoticon":{"shortcut":"a1"}},{"emoticon":{"shortcut":"a2"}}]`,
-		"strings":  `["a1","a2"]`,
-	} {
-		if got := prEmoticonNames([]byte(body)); strings.Join(got, ",") != "a1,a2" {
-			t.Errorf("%s: %v", name, got)
+// The observed answer of GET /rest/emoticons/latest/search?query=thumbs (10.2.9).
+func TestPrReactionSearchShape(t *testing.T) {
+	body := `{"size":2,"limit":25,"isLastPage":true,"values":[{"shortcut":"thumbs_down","url":"https://h/1f44e.svg"},{"shortcut":"thumbsup","url":"https://h/1f44d.svg"}],"start":0}`
+	if got := prEmoticonNames([]byte(body)); strings.Join(got, ",") != "thumbs_down,thumbsup" {
+		t.Errorf("%v", got)
+	}
+	for _, empty := range []string{`{"size":0,"limit":25,"isLastPage":true,"values":[],"start":0}`, `[]`, `x`} {
+		if got := prEmoticonNames([]byte(empty)); len(got) != 0 {
+			t.Errorf("%q: %v", empty, got)
 		}
 	}
 }
