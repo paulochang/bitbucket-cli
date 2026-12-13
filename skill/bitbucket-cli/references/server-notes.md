@@ -18,5 +18,5 @@ Purpose: server behaviour that explains odd results, and what is untested or uns
 - Untested live because the fixture repo lacks the data: `build status` and `tag list` with results (only an empty result was seen), and a user whose slug differs from the username (only `httptest`).
 - No `branch list --details`.
 - `compare --diff` is rendered client-side from JSON (the server returns 406 for text there) and omits "No newline at end of file"; `pr diff` and `commit diff` are the server's own text diff.
-- `compare --stat` shows counts but not ADD/MODIFY types; plain `compare` shows types.
+- `compare --stat` shows counts but not ADD/MODIFY types; plain `compare` shows types. When the server truncates the diff, the per-file lines are incomplete but the totals line comes from the server's `diff-stats-summary` (the note says so).
 - A branch or tag whose name looks like a hex hash is treated as a commit hash.

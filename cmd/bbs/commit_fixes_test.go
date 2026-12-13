@@ -256,3 +256,40 @@ func TestCompareShortstat(t *testing.T) {
 		}
 	}
 }
+
+// A truncated compare diff makes the summed totals incomplete: the per-file lines stay as
+// counted, the totals line comes from compare/diff-stats-summary (live shape, 10.2.9).
+func TestCompareStatTruncatedTotals(t *testing.T) {
+	trunc := `{"diffs":[` +
+		`{"source":null,"destination":{"toString":"a"},"hunks":[{"segments":[{"type":"ADDED","lines":[{"line":"x"}]}]}]},` +
+		`{"source":null,"destination":{"toString":"b"},"hunks":[{"segments":[{"type":"ADDED","lines":[{"line":"x"},{"line":"y"}]}]}]}],"truncated":true}`
+	f := newFake(t, map[string]string{
+		rb + "/compare/diff":               trunc,
+		rb + "/compare/diff-stats-summary": `{"filesChanged":40,"totalDeletions":100,"totalInsertions":500}`,
+	})
+	out, se, err := runBoth("compare", "P/r", "--from", "main", "--to", "HEAD", "--stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "+1 -0 a\n+2 -0 b\n40 files, +500 -100\n") || strings.Contains(out, "2 files") {
+		t.Fatalf("%q", out)
+	}
+	if note := out + se; !strings.Contains(note, "totals from the server") {
+		t.Fatalf("note does not say where the totals came from: %q", note)
+	}
+	if !f.saw("/compare/diff-stats-summary?from=HEAD&to=main") {
+		t.Fatalf("summary query: %v", f.reqs)
+	}
+	// not truncated: no summary request, summed totals
+	f2 := newFake(t, map[string]string{rb + "/compare/diff": c2Diff})
+	out, _, err = runBoth("compare", "P/r", "--from", "a", "--to", "b", "--stat")
+	if err != nil || out != "+2 -1 a.txt\n1 files, +2 -1\n" || f2.saw("diff-stats-summary") {
+		t.Fatalf("%q %v %v", out, err, f2.reqs)
+	}
+	// the summary failing falls back to the summed totals and the old note
+	newFake(t, map[string]string{rb + "/compare/diff": trunc})
+	out, se, err = runBoth("compare", "P/r", "--from", "a", "--to", "b", "--stat")
+	if err != nil || !strings.Contains(out, "2 files, +3 -0\n") || !strings.Contains(out+se, "counts incomplete") {
+		t.Fatalf("%q %q %v", out, se, err)
+	}
+}

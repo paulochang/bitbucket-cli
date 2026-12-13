@@ -473,14 +473,20 @@ func formatStat(files []fstat) string {
 	if len(files) == 0 {
 		return ""
 	}
-	var b strings.Builder
 	ta, td := 0, 0
 	for _, f := range files {
-		fmt.Fprintf(&b, "+%d -%d %s\n", f.add, f.d, f.path)
 		ta += f.add
 		td += f.d
 	}
-	b.WriteString(formatTotals(len(files), ta, td))
+	return formatStatLines(files) + formatTotals(len(files), ta, td)
+}
+
+// formatStatLines renders the per-file "+A -D path" lines only, without the totals line.
+func formatStatLines(files []fstat) string {
+	var b strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&b, "+%d -%d %s\n", f.add, f.d, f.path)
+	}
 	return b.String()
 }
 

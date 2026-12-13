@@ -369,13 +369,24 @@ func compareMain(args []string) error {
 			}
 			return writeJSON(rows)
 		}
-		if s := formatStat(stats); s != "" {
+		note := "(diff truncated by server: counts incomplete)"
+		s := formatStat(stats)
+		if d.Truncated && s != "" {
+			// the summed totals are incomplete; the server's summary is not
+			var sum diffSummary
+			sq := url.Values{"from": q["from"], "to": q["to"]}
+			if err := cl.Get(cmp+"/diff-stats-summary", sq, &sum); err == nil {
+				s = formatStatLines(stats) + formatTotals(sum.Files, sum.Added, sum.Deleted)
+				note = "(diff truncated by server: per-file counts incomplete, totals from the server)"
+			}
+		}
+		if s != "" {
 			fmt.Print(s)
 		} else {
 			noResults()
 		}
 		if d.Truncated {
-			fmt.Println("(diff truncated by server: counts incomplete)")
+			fmt.Println(note)
 		}
 		return nil
 	}
