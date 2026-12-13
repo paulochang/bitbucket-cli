@@ -1,0 +1,18 @@
+$ bbs pr view P/r 9
+# exit 0
+# stdout
+pr: 9
+title: Ti
+state: OPEN
+author: me
+from: f
+head: 0123456789a
+to: main
+created: 2026-06-12
+updated: 2026-06-12
+reviewers: x:APPROVED
+merge: ok
+
+line1
+line2
+# stderr

@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.1.0 (2026-12-13)
+
+- Breaking: every write is a dry run until `--apply` (all `(write)` commands: `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` and `api post|put|delete`). Without it the command does the reads it needs, sends no POST, PUT or DELETE, prints one `would ... (add --apply)` line on stdout and exits 0. Scripts that write must add `--apply`.
+- `pr approve`, `unapprove`, `needs-work`, `merge` and `decline` take several PR ids. One failure does not stop the rest, and the exit code is 1 if any failed. In these commands a first positional containing `/` is `PROJ/repo`; every other positional must be a PR id.
+- New `bbs api get|post|put|delete PATH`: a passthrough to the REST API for what no command covers (`get` has `--max-bytes`; `post`, `put` and `delete` are writes and need `--apply`).
+- Redirects are refused: no request follows a 3xx, which is an error (exit 1) naming the target without its query, so a write is never replayed and the token never leaves the configured host.
+- Breaking: a value flag followed by a word that looks like a flag (`--title --draft`, `--body -x`) is a usage error (exit 2, nothing sent); write `--flag=-x`. Values such as `- item`, `-1` and `-` are unaffected.
+- Breaking: surplus positionals are usage errors on `me`, `serverinfo`, `project list` and `repo list`; an empty `--message` or `--strategy` on `pr merge` is a usage error.
+- `bbs help A B` routes like `bbs A B -h`, with the same text and the same errors.
+- A 401 without a server message says the token was rejected and names its source (`token from BITBUCKET_TOKEN` or `token from config file PATH`), never its value.
+- `--repo` and `-R` are not flags; the error now gives the positional form (`bbs pr view PROJ/repo 9`).
+- Long forms: `--numbers`, `--recursive` and `--long` next to `-n`, `-r` and `-l`.
+- Breaking: status lines go to stderr in every mode, and stdout carries records only. The more-hint `(more: --start N)` moved from stdout to stderr, and `nothing to do: ...` and `warning: ...` are stderr lines (exit 0). Scripts that read the hint from stdout must read stderr.
+- Breaking: an empty list prints nothing on stdout (no header line) and `no results` on stderr, exit 0 (`no results: PART` when only one part of the output is empty); `--json` and `--raw` still print `[]`.
+- `pr edit`, merge and decline report `nothing to do: ...` on stderr when there is nothing to change (an unchanged PR, an already merged or declined PR).
+- `pr comment edit --reopen`: when the final resolve fails, the error says the edit landed and gives the `pr thread resolve` command.
+- The usage log (`<config dir>/bbs.log`, failed runs only; `BBS_LOG=off` disables it, `BBS_LOG=all` logs successes too) is disclosed in the root help, the skill and the ADR: it keeps args (`--body`, `--description`, `--title` and `--message` values redacted), error text (which can carry values) and the working directory. Lines are capped at about 4 KB.
+- `bbs --version` and `bbs version` print `bbs 0.1.0 (REV)` without loading any configuration.
+- Verified against Bitbucket Data Center 10.2.9.

@@ -328,7 +328,7 @@ func TestParseDashValueForms(t *testing.T) {
 // Prevents: extra words after a command that takes none being dropped silently.
 func TestContractSurplusPositionals(t *testing.T) {
 	srv := newCountServer(t)
-	for _, p := range []string{"me", "serverinfo", "project list", "repo list"} {
+	for _, p := range []string{"me", "serverinfo", "project list", "repo list", "version"} {
 		w := strings.Fields(p)
 		strictCase(t, srv, append(append([]string{}, w...), "extra")...)
 		strictCase(t, srv, append(append([]string{}, w...), "--json", "P/r")...)

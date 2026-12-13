@@ -1,0 +1,7 @@
+$ bbs commit list P/r
+# exit 0
+# stdout
+HASH	DATE	AUTHOR	MESSAGE
+1234567890a	2026-06-12	Ann	first line
+abcdef12345	2026-06-11	Bob	fix the build
+# stderr

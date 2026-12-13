@@ -340,6 +340,7 @@ func TestDriftDocFlagsAreRegistered(t *testing.T) {
 	allow := map[string]bool{
 		"--details": true, // "No `branch list --details`" in Known gaps
 		"--suggest": true, // "There is no `--suggest` flag"
+		"--version": true, // the root flag (run in main.go), not a leaf flag
 	}
 	docs := []string{skillPath}
 	if m, _ := filepath.Glob("../../README*"); len(m) > 0 {

@@ -70,7 +70,7 @@ Lists: tab-separated with one header line; if more results exist stderr gets '(m
 All commands accept --json (pruned), --raw (full response), --insecure, --ca-file; a flag value that looks like a flag (-x, --x) must be written --flag=-x; list commands accept --limit N (default 25, 0 = all) and --start N (exceptions: pr changes|commits and file ls default to all, file ls --recursive to 1000, file find to 200; search --limit counts files and 0 = the server's default; pr comments has --limit on threads only, no --start).
 --json keeps Bitbucket's REST field names, minus links, avatars, nulls and empty values; repository and project objects collapse to 'PROJ/repo' and 'KEY'.
 Writes: a command marked (write) is a dry run until --apply (reads run, nothing is sent; one "would ..." line on stdout); no-ops print "nothing to do: ..." and skipped items "warning: ..." on stderr, exit 0.
-Help: 'bbs help <command>' or 'bbs <command> [sub] -h' prints just that usage and flags.
+Help: 'bbs help <command>' or 'bbs <command> [sub] -h' prints just that usage and flags; -h after a bad flag gives the usage error, not help. 'bbs --version' prints 'bbs X.Y.Z (rev)'.
 Usage log: failed runs are logged locally to <config dir>/bbs.log (0600): args (--body, --description, --title, --message values redacted), error text, cwd; BBS_LOG=off disables it, BBS_LOG=all also logs successes.
 Environment: BITBUCKET_URL BITBUCKET_TOKEN BITBUCKET_INSECURE BITBUCKET_CA_FILE BITBUCKET_CONFIG BBS_LOG BBS_LOG_FILE
 `)
@@ -104,6 +104,10 @@ func run(args []string) error {
 		return errNoCommand
 	}
 	name, rest := args[0], args[1:]
+	if name == "--version" && len(rest) == 0 {
+		fmt.Print(versionLine())
+		return nil
+	}
 	if name == "help" || name == "-h" || name == "--help" {
 		if name == "help" && len(rest) > 0 {
 			// `help A B` is `A B -h`: the same routing, so the same text and the same errors.

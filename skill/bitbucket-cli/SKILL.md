@@ -25,6 +25,8 @@ bbs pr view 9
 
 Never print the token or dump the environment (`env`, `printenv`). The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~/.config/bitbucket-cli/cache.json` only after a probe succeeds, so a run with the VPN down caches nothing. No request follows a redirect: any 3xx is an error naming the target without its query (`error: bitbucket: HTTP 302: redirected to https://host/path`, exit 1), so a write is never replayed and the token never leaves the configured host. A 401 names where the token came from (`token from BITBUCKET_TOKEN` or `token from config file PATH`), never its value. `BITBUCKET_INSECURE` takes any Go bool (`1`/`true`/`0`/`false`...); an explicit false overrides `insecure: true` in the config file.
 
+`bbs --version` or `bbs version` prints `bbs X.Y.Z (rev)` and needs no configuration.
+
 ## Repo argument
 
 - `PROJ/repo` as first positional; lowercase keys work; personal repos are `~USER/repo`. There is no `--repo` flag (only `search --repo`): `bbs pr view 4710 --repo ACME/acme-site` fails with `no --repo flag; pass PROJ/repo as the first positional` (exit 2); write `bbs pr view ACME/acme-site 4710`.

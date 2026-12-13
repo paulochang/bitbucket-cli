@@ -1,0 +1,7 @@
+$ bbs pr list P/r
+# exit 0
+# stdout
+ID	AUTHOR	FROM>TO	REVIEW	UPDATED	TITLE
+12	al	feature/x>main	1/2ok	2026-06-12	Add the thing
+9	al	feature/x>main	0/2ok,1nw	2026-06-12	[draft] Work in progress
+# stderr

@@ -1,0 +1,6 @@
+$ bbs file ls P/r -l
+# exit 0
+# stdout
+src/
+README.md	1234
+# stderr

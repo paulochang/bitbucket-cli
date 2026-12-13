@@ -13,7 +13,7 @@ go test ./...                                               # unit tests, httpte
 go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
 go install ./cmd/bbs                                        # reinstall ~/go/bin/bbs (on PATH) after any change
 
-# Live read-only suite against the real server (about 15s); needs BITBUCKET_URL and BITBUCKET_TOKEN set.
+# Live read-only suite against the real server (about 10s); needs BITBUCKET_URL and BITBUCKET_TOKEN set.
 # -count=1 skips cached results.
 BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
 ```
