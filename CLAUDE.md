@@ -93,7 +93,7 @@ The skill documents this contract to agents, so any change to it is user-facing.
 
 ## Keep in sync when behaviour changes
 
-- `skill/bitbucket-cli/SKILL.md`: `~/.claude/skills/bitbucket-cli` is a symlink to this directory, so edit it here. It records measured output, not assumptions; check claims against the live server.
+- `skill/bitbucket-cli/` (`SKILL.md` plus `references/*.md`): `~/.claude/skills/bitbucket-cli` is a symlink to this directory, so edit it here and commit; other sessions load it live, so keep it correct at every save. `SKILL.md` stays small (its byte budget is pinned in `skill_structure_test.go`); long rows and edge cases go in `references/`, each linked from `SKILL.md`. It records measured output, not assumptions; check claims against the live server.
 - Before editing the skill, check `bbs log --group --kind unknown` and `--kind usage` for wording that agents get wrong.
 - `docs/ADR.md` and the index ADR copy.
 - Reinstall the binary with `go install ./cmd/bbs`.

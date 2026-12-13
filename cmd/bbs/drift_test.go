@@ -20,7 +20,10 @@ import (
 	"testing"
 )
 
-const skillPath = "../../skill/bitbucket-cli/SKILL.md"
+const (
+	skillDir  = "../../skill/bitbucket-cli"
+	skillPath = skillDir + "/SKILL.md"
+)
 
 var (
 	wordRe    = regexp.MustCompile(`^[a-z][a-z|-]*$`)
@@ -210,6 +213,32 @@ func sortedKeys(m map[string]bool) []string {
 	return ks
 }
 
+// skillText is SKILL.md plus every references/*.md, as one text: a phantom flag
+// or command must be caught in either, and a command may be covered in either.
+func skillText(t *testing.T) string {
+	t.Helper()
+	text := ""
+	for _, f := range skillFiles(t) {
+		text += "\n" + readDoc(t, f)
+	}
+	return text
+}
+
+// skillFiles lists SKILL.md first, then the sorted references/*.md. It fails
+// on a glob error and when no reference exists, so a moved folder is noticed.
+func skillFiles(t *testing.T) []string {
+	t.Helper()
+	refs, err := filepath.Glob(skillDir + "/references/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) == 0 {
+		t.Fatalf("no %s/references/*.md found", skillDir)
+	}
+	sort.Strings(refs)
+	return append([]string{skillPath}, refs...)
+}
+
 func readDoc(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -342,7 +371,7 @@ func TestDriftDocFlagsAreRegistered(t *testing.T) {
 		"--suggest": true, // "There is no `--suggest` flag"
 		"--version": true, // the root flag (run in main.go), not a leaf flag
 	}
-	docs := []string{skillPath}
+	docs := skillFiles(t)
 	if m, _ := filepath.Glob("../../README*"); len(m) > 0 {
 		docs = append(docs, m...)
 	}
@@ -361,7 +390,6 @@ func TestDriftDocFlagsAreRegistered(t *testing.T) {
 // Prevents: a command missing from SKILL.md, or SKILL.md naming a `bbs <path>` that does not exist.
 func TestDriftSkillCoversCommands(t *testing.T) {
 	code := codeInventory(t)
-	skill := readDoc(t, skillPath)
 	known := map[string]bool{}
 	for p := range code.paths {
 		known[p] = true
@@ -370,31 +398,36 @@ func TestDriftSkillCoversCommands(t *testing.T) {
 		known[g] = true
 	}
 	covered := map[string]bool{}
-	for _, m := range spanRe.FindAllStringSubmatch(skill, -1) {
-		span := strings.TrimSpace(m[1])
-		isBbs := strings.HasPrefix(span, "bbs ")
-		ws := leadingWords(strings.TrimPrefix(span, "bbs "))
-		if len(ws) > 0 && (ws[0] == "help" || ws[0] == "-h") {
-			continue // `bbs help pr`: the help alias, not a command
-		}
-		for len(ws) > 0 && ws[len(ws)-1] == "help" {
-			ws = ws[:len(ws)-1] // `bbs pr comment help`
-		}
-		if len(ws) == 0 {
-			continue // `bbs <command>`, `bbs --help`, `bbs -- -foo`: no command words
-		}
-		ps := expand(ws)
-		for _, p := range ps {
-			if known[p] {
-				covered[p] = true
-			} else if isBbs {
-				t.Errorf("%s has the code span `%s`, but %q is not a bbs command or group", skillPath, m[1], p)
+	// Every file's `bbs ...` spans must name real commands; only SKILL.md itself
+	// counts as coverage, so it stays the index of every command.
+	for i, file := range skillFiles(t) {
+		for _, m := range spanRe.FindAllStringSubmatch(readDoc(t, file), -1) {
+			span := strings.TrimSpace(m[1])
+			isBbs := strings.HasPrefix(span, "bbs ")
+			ws := leadingWords(strings.TrimPrefix(span, "bbs "))
+			if len(ws) > 0 && (ws[0] == "help" || ws[0] == "-h") {
+				continue // `bbs help pr`: the help alias, not a command
+			}
+			for len(ws) > 0 && ws[len(ws)-1] == "help" {
+				ws = ws[:len(ws)-1] // `bbs pr comment help`
+			}
+			if len(ws) == 0 {
+				continue // `bbs <command>`, `bbs --help`, `bbs -- -foo`: no command words
+			}
+			for _, p := range expand(ws) {
+				if known[p] {
+					if i == 0 {
+						covered[p] = true
+					}
+				} else if isBbs {
+					t.Errorf("%s has the code span `%s`, but %q is not a bbs command or group", file, m[1], p)
+				}
 			}
 		}
 	}
 	for _, p := range sortedKeys(code.paths) {
 		if !covered[p] {
-			t.Errorf("%s never mentions the command `bbs %s` in a code span (add a row or sentence for it)", skillPath, p)
+			t.Errorf("%s never mentions the command `bbs %s` in a code span (add a row or sentence for it; references alone don't count)", skillPath, p)
 		}
 	}
 }
@@ -431,13 +464,13 @@ func TestDriftEnvironmentLine(t *testing.T) {
 	for _, v := range envRe.FindAllString(line, -1) {
 		inHelp[v] = true
 	}
-	skill := readDoc(t, skillPath)
+	skill := skillText(t)
 	for _, v := range sortedKeys(inCode) {
 		if !inHelp[v] {
 			t.Errorf("code reads %s but the Environment line of `bbs --help` (buildUsage in main.go) omits it", v)
 		}
 		if !strings.Contains(skill, v) {
-			t.Errorf("code reads %s but %s never mentions it", v, skillPath)
+			t.Errorf("code reads %s but %s and its references never mention it", v, skillPath)
 		}
 	}
 	for _, v := range sortedKeys(inHelp) {

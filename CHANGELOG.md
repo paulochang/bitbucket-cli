@@ -18,4 +18,5 @@
 - `pr comment edit --reopen`: when the final resolve fails, the error says the edit landed and gives the `pr thread resolve` command.
 - The usage log (`<config dir>/bbs.log`, failed runs only; `BBS_LOG=off` disables it, `BBS_LOG=all` logs successes too) is disclosed in the root help, the skill and the ADR: it keeps args (`--body`, `--description`, `--title` and `--message` values redacted), error text (which can carry values) and the working directory. Lines are capped at about 4 KB.
 - `bbs --version` and `bbs version` print `bbs 0.1.0 (REV)` without loading any configuration.
+- The skill is split into a short `SKILL.md` (byte budget pinned by a test) and `references/*.md` for long rows and edge cases.
 - Verified against Bitbucket Data Center 10.2.9.
