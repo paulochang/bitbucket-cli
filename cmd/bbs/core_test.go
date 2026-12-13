@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -49,4 +51,127 @@ func TestRepoDefaultTasks(t *testing.T) {
 	if out, se, _ := runBoth("repo", "default-tasks", "P/r", "--json"); out != "[]\n" || se != "" {
 		t.Fatalf("%q %q", out, se)
 	}
+}
+
+// Shapes recorded on the playground (admin token): POST needs description, sourceMatcher and
+// targetMatcher and answers the task with its id; a partial PUT is a 400, a full PUT works;
+// DELETE answers an empty body, also for a missing id. Project level was not written (reads only).
+func TestRepoDefaultTaskWrites(t *testing.T) {
+	one := `{"id":3,"description":"Update the changelog","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","displayId":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF","name":"Any"}},` +
+		`"targetMatcher":{"id":"refs/heads/main","displayId":"main","type":{"id":"BRANCH"}},"scope":{"type":"REPOSITORY","resourceId":4}}`
+	list := `{"values":[` + one + `],"isLastPage":true}`
+	cases := []struct {
+		name   string
+		args   []string
+		routes map[string][]seqResp
+		out    string
+		errOut string
+		writes []string // "METHOD path body" of every non-GET request, in order
+		usage  bool
+		fail   string // error text expected
+	}{
+		{"add defaults to any", []string{"add", "P/r", "--description", "Do it", "--apply"},
+			map[string][]seqResp{"POST " + dtRepo: {{200, `{"id":5}`}}},
+			"added default task #5\n", "",
+			[]string{`POST ` + dtRepo + ` {"description":"Do it","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"targetMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}}}`}, false, ""},
+		{"add matchers", []string{"add", "P/r", "--description", "Do it", "--source", "pattern:feature/*", "--target", "branch:main", "--apply"},
+			map[string][]seqResp{"POST " + dtRepo: {{200, `{"id":6}`}}},
+			"added default task #6\n", "",
+			[]string{`POST ` + dtRepo + ` {"description":"Do it","sourceMatcher":{"id":"feature/*","type":{"id":"PATTERN"}},"targetMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}}}`}, false, ""},
+		{"add project", []string{"add", "--project", "P", "--description", "Do it", "--apply"},
+			map[string][]seqResp{"POST " + dtProject: {{200, `{"id":7}`}}},
+			"added default task #7\n", "",
+			[]string{`POST ` + dtProject + ` {"description":"Do it","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"targetMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}}}`}, false, ""},
+		{"add dry run", []string{"add", "P/r", "--description", "Do it", "--target", "branch:main"},
+			nil, "would add default task Do it (any -> branch:main) (add --apply)\n", "", nil, false, ""},
+		{"add no description", []string{"add", "P/r", "--apply"}, nil, "", "", nil, true, ""},
+		{"add bad matcher", []string{"add", "P/r", "--description", "d", "--source", "main", "--apply"}, nil, "", "", nil, true, ""},
+		{"add personal project", []string{"add", "--project", "~alice.example", "--description", "d", "--apply"}, nil, "", "", nil, true, ""},
+		{"edit description", []string{"edit", "P/r", "3", "--description", "New text", "--apply"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}, "PUT " + dtRepo + "/3": {{200, one}}},
+			"edited default task #3\n", "",
+			[]string{`PUT ` + dtRepo + `/3 {"description":"New text","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"targetMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}}}`}, false, ""},
+		{"edit target", []string{"edit", "P/r", "3", "--target", "model:production", "--apply"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}, "PUT " + dtRepo + "/3": {{200, one}}},
+			"edited default task #3\n", "",
+			[]string{`PUT ` + dtRepo + `/3 {"description":"Update the changelog","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"targetMatcher":{"id":"production","type":{"id":"MODEL_BRANCH"}}}`}, false, ""},
+		{"edit project", []string{"edit", "--project", "P", "3", "--description", "New", "--apply"},
+			map[string][]seqResp{"GET " + dtProject: {{200, list}}, "PUT " + dtProject + "/3": {{200, one}}},
+			"edited default task #3\n", "",
+			[]string{`PUT ` + dtProject + `/3 {"description":"New","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"targetMatcher":{"id":"refs/heads/main","type":{"id":"BRANCH"}}}`}, false, ""},
+		{"edit unchanged", []string{"edit", "P/r", "3", "--description", "Update the changelog", "--target", "branch:main", "--apply"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}},
+			"", "nothing to do: default task #3 unchanged\n", nil, false, ""},
+		{"edit dry run", []string{"edit", "P/r", "3", "--source", "any", "--target", "any"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}},
+			"would edit default task #3: target (add --apply)\n", "", nil, false, ""},
+		{"edit unknown id", []string{"edit", "P/r", "99", "--description", "x", "--apply"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}}, "", "", nil, false, "no default task #99"},
+		{"edit nothing given", []string{"edit", "P/r", "3", "--apply"}, nil, "", "", nil, true, ""},
+		{"edit bad id", []string{"edit", "P/r", "x", "--description", "d", "--apply"}, nil, "", "", nil, true, ""},
+		{"delete", []string{"delete", "P/r", "3", "--apply"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}, "DELETE " + dtRepo + "/3": {{200, ""}}},
+			"deleted default task #3\n", "", []string{"DELETE " + dtRepo + "/3 "}, false, ""},
+		{"delete several, one unknown", []string{"delete", "P/r", "99", "3", "--apply"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}, "DELETE " + dtRepo + "/3": {{200, ""}}},
+			"deleted default task #3\n", "nothing to do: no default task #99\n", []string{"DELETE " + dtRepo + "/3 "}, false, ""},
+		{"delete project", []string{"delete", "--project", "P", "3", "--apply"},
+			map[string][]seqResp{"GET " + dtProject: {{200, list}}, "DELETE " + dtProject + "/3": {{200, ""}}},
+			"deleted default task #3\n", "", []string{"DELETE " + dtProject + "/3 "}, false, ""},
+		{"delete dry run", []string{"delete", "P/r", "3"},
+			map[string][]seqResp{"GET " + dtRepo: {{200, list}}},
+			"would delete default task #3 (add --apply)\n", "", nil, false, ""},
+		{"delete no id", []string{"delete", "P/r", "--apply"}, nil, "", "", nil, true, ""},
+		{"delete bad id", []string{"delete", "P/r", "x", "--apply"}, nil, "", "", nil, true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, done := prSeqServer(t, tc.routes)
+			defer done()
+			out, errOut, err := runBoth(append([]string{"repo", "default-tasks"}, tc.args...)...)
+			if tc.usage {
+				if !errors.As(err, new(usageError)) || len(*reqs) != 0 {
+					t.Fatalf("err %v, %d requests", err, len(*reqs))
+				}
+				return
+			}
+			if tc.fail != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.fail) {
+					t.Fatalf("err %v, want %q", err, tc.fail)
+				}
+				return
+			}
+			if err != nil || out != tc.out || errOut != tc.errOut {
+				t.Fatalf("out %q err %q (%v)\nwant %q %q", out, errOut, err, tc.out, tc.errOut)
+			}
+			var writes []string
+			for _, r := range *reqs {
+				if r.method != "GET" {
+					writes = append(writes, r.method+" "+r.path+" "+r.body)
+				}
+			}
+			if len(writes) != len(tc.writes) {
+				t.Fatalf("writes %q, want %q", writes, tc.writes)
+			}
+			for i, w := range tc.writes {
+				if !jsonLineEqual(writes[i], w) {
+					t.Errorf("write %d: %s\nwant %s", i, writes[i], w)
+				}
+			}
+		})
+	}
+}
+
+// jsonLineEqual compares "METHOD path JSON" lines, the JSON structurally.
+func jsonLineEqual(a, b string) bool {
+	ah, aj, _ := strings.Cut(strings.TrimSuffix(a, " "), "{")
+	bh, bj, _ := strings.Cut(strings.TrimSuffix(b, " "), "{")
+	if ah != bh {
+		return false
+	}
+	if aj == "" || bj == "" {
+		return aj == bj
+	}
+	var x, y any
+	return json.Unmarshal([]byte("{"+aj), &x) == nil && json.Unmarshal([]byte("{"+bj), &y) == nil && reflect.DeepEqual(x, y)
 }

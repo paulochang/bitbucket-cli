@@ -20,6 +20,7 @@
 - New `build required [PROJ/repo]`: the repo's required-build conditions (`ID`, `KEYS`, `REF`, `EXEMPT`, `PR`, `QUEUE`), with ref matchers printed as `branch:main`, `pattern:release/*`, `model:production` or `any`.
 - New `build required add|edit|delete` (repo admin; dry run until `--apply`): `add --key PARENT_KEY... --ref MATCHER [--exempt MATCHER] [--pr yes|no] [--queue yes|no]`, with MATCHER `branch:NAME|pattern:GLOB|model:BRANCH_TYPE|any`; `edit ID` reads the condition and sends it whole (the server rejects a partial PUT); `delete ID` of an unknown id is a nothing-to-do. A required build matches on the build's parent key.
 - New `repo default-tasks [PROJ/repo | --project P]`: the default PR tasks that matching new PRs get (`ID`, `SOURCE`, `TARGET`, `DESCRIPTION`).
+- New `repo default-tasks add|edit|delete` (repo admin; dry run until `--apply`): `add --description D [--source MATCHER] [--target MATCHER]` (matchers default to `any`), `edit ID` sends the whole task back, `delete ID...` of an unknown id is a nothing-to-do; `--project P` works on a project's tasks (`~USER` is a usage error). No delete-all.
 
 ## 0.1.0 (2026-12-13)
 

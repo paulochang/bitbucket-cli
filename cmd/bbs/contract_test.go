@@ -420,6 +420,8 @@ func newDryServer(t *testing.T) *countServer {
 			w.Write([]byte(`{"values":[{"name":"alice.example","slug":"alice.example"}],"isLastPage":true}`))
 		case strings.HasSuffix(p, "/conditions"): // build required: condition 7
 			w.Write([]byte(`{"values":[{"id":7,"buildParentKeys":["ci"],"refMatcher":{"id":"refs/heads/main","displayId":"main","type":{"id":"BRANCH"}},"requiredForPullRequest":true,"requiredForMergeQueue":true}],"isLastPage":true}`))
+		case strings.HasSuffix(p, "/tasks"): // repo default-tasks: task 3
+			w.Write([]byte(`{"values":[{"id":3,"description":"d","sourceMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"targetMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}}}],"isLastPage":true}`))
 		case strings.HasSuffix(p, "/default-branch"):
 			w.Write([]byte(`{"id":"refs/heads/main"}`))
 		case strings.HasSuffix(p, "/activities"):
@@ -465,30 +467,33 @@ func writeLeaves(t *testing.T) []string {
 
 // dryArgs is one valid invocation per write leaf (a leaf missing here fails the test below).
 var dryArgs = map[string][]string{
-	"pr create":             {"P/r", "--from", "feat", "--title", "T"},
-	"pr edit":               {"P/r", "9", "--title", "New"},
-	"pr comment":            {"P/r", "9", "--body", "hello"},
-	"pr comment edit":       {"P/r", "9", "10", "--body", "new"},
-	"pr comment delete":     {"P/r", "9", "10"},
-	"pr thread resolve":     {"P/r", "9", "10"},
-	"pr thread reopen":      {"P/r", "9", "11"},
-	"pr task resolve":       {"P/r", "9", "12"},
-	"pr task reopen":        {"P/r", "9", "13"},
-	"pr reaction add":       {"P/r", "9", "10", "heart"},
-	"pr reaction remove":    {"P/r", "9", "10", "thumbsup"},
-	"pr reviewer add":       {"P/r", "9", "alice"},
-	"pr reviewer remove":    {"P/r", "9", "bob"},
-	"pr approve":            {"P/r", "9"},
-	"pr unapprove":          {"P/r", "9"},
-	"pr needs-work":         {"P/r", "9"},
-	"pr merge":              {"P/r", "9"},
-	"pr decline":            {"P/r", "9"},
-	"build required add":    {"P/r", "--key", "ci", "--ref", "branch:main"},
-	"build required edit":   {"P/r", "7", "--ref", "any"},
-	"build required delete": {"P/r", "7"},
-	"api post":              {"/projects/P/repos/r/x", "--body", "{}"},
-	"api put":               {"/projects/P/repos/r/x", "--body", "{}"},
-	"api delete":            {"/projects/P/repos/r/x"},
+	"pr create":                 {"P/r", "--from", "feat", "--title", "T"},
+	"pr edit":                   {"P/r", "9", "--title", "New"},
+	"pr comment":                {"P/r", "9", "--body", "hello"},
+	"pr comment edit":           {"P/r", "9", "10", "--body", "new"},
+	"pr comment delete":         {"P/r", "9", "10"},
+	"pr thread resolve":         {"P/r", "9", "10"},
+	"pr thread reopen":          {"P/r", "9", "11"},
+	"pr task resolve":           {"P/r", "9", "12"},
+	"pr task reopen":            {"P/r", "9", "13"},
+	"pr reaction add":           {"P/r", "9", "10", "heart"},
+	"pr reaction remove":        {"P/r", "9", "10", "thumbsup"},
+	"pr reviewer add":           {"P/r", "9", "alice"},
+	"pr reviewer remove":        {"P/r", "9", "bob"},
+	"pr approve":                {"P/r", "9"},
+	"pr unapprove":              {"P/r", "9"},
+	"pr needs-work":             {"P/r", "9"},
+	"pr merge":                  {"P/r", "9"},
+	"pr decline":                {"P/r", "9"},
+	"build required add":        {"P/r", "--key", "ci", "--ref", "branch:main"},
+	"build required edit":       {"P/r", "7", "--ref", "any"},
+	"build required delete":     {"P/r", "7"},
+	"repo default-tasks add":    {"P/r", "--description", "d"},
+	"repo default-tasks edit":   {"P/r", "3", "--description", "new"},
+	"repo default-tasks delete": {"P/r", "3"},
+	"api post":                  {"/projects/P/repos/r/x", "--body", "{}"},
+	"api put":                   {"/projects/P/repos/r/x", "--body", "{}"},
+	"api delete":                {"/projects/P/repos/r/x"},
 }
 
 // Prevents: a write command sending a POST, PUT or DELETE without --apply, or its dry run printing

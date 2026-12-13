@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/url"
 	"strings"
@@ -14,7 +15,7 @@ func init() {
 	register(cmd{name: "me", order: 10, usage: "me                            show the current user", run: meMain})
 	register(cmd{name: "serverinfo", order: 11, usage: "serverinfo                    show server version and detected base URL", run: serverinfoMain})
 	register(cmd{name: "project", order: 20, usage: "project list [--filter TEXT]      KEY, NAME", run: projectMain})
-	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]\nrepo default-tasks [PROJ/repo | --project P]   default PR tasks, added to matching new PRs: ID, SOURCE, TARGET, DESCRIPTION", run: repoMain})
+	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]\nrepo default-tasks [PROJ/repo | --project P]   default PR tasks, added to matching new PRs: ID, SOURCE, TARGET, DESCRIPTION\nrepo default-tasks add [PROJ/repo | --project P] --description D [--source MATCHER] [--target MATCHER] [--apply]   MATCHER = branch:NAME|pattern:GLOB|model:BRANCH_TYPE|any (default any); new PRs matching both get the task, added by bitbucket.system-user; needs repo admin   (write)\nrepo default-tasks edit [PROJ/repo | --project P] ID [--description D] [--source MATCHER] [--target MATCHER] [--apply]   changes only what is given (the whole task is read and sent back); nothing changed is a nothing-to-do   (write)\nrepo default-tasks delete [PROJ/repo | --project P] ID... [--apply]   an unknown id is a nothing-to-do; there is no delete-all   (write)", run: repoMain})
 }
 
 func meMain(args []string) error {
@@ -122,7 +123,9 @@ func projectList(args []string) error {
 }
 
 func repoMain(args []string) error {
-	return dispatch("repo", subs{"list": repoList, "view": repoView, "default-tasks": repoDefaultTasks}, args)
+	return dispatch("repo", subs{"list": repoList, "view": repoView, "default-tasks": func(a []string) error {
+		return dispatchOr("repo default-tasks", subs{"add": repoDefaultTaskAdd, "edit": repoDefaultTaskEdit, "delete": repoDefaultTaskDelete}, repoDefaultTasks, a)
+	}}, args)
 }
 
 func repoList(args []string) error {
@@ -274,7 +277,7 @@ func repoDefaultTasks(args []string) error {
 	if err != nil {
 		return err
 	}
-	path, err := defaultTasksPath(*project, pos, 0)
+	path, _, err := defaultTasksPath(*project, pos, 0)
 	if err != nil {
 		return err
 	}
@@ -302,19 +305,216 @@ func repoDefaultTasks(args []string) error {
 // defaultTasksPath is the .../tasks path of the project (--project P, no repo argument) or of the
 // repo (PROJ/repo, or inferred from git), after n more positionals; rest holds those. A personal
 // project (~USER) is a usage error: the server answers 400 for it, even on a read.
-func defaultTasksPath(project string, pos []string, n int) (string, error) {
+func defaultTasksPath(project string, pos []string, n int) (string, []string, error) {
 	if project != "" {
 		if strings.HasPrefix(project, "~") {
-			return "", usageError("--project " + project + ": personal projects have no default tasks (the server answers 400); use a project key, or give the repo as PROJ/repo")
+			return "", nil, usageError("--project " + project + ": personal projects have no default tasks (the server answers 400); use a project key, or give the repo as PROJ/repo")
 		}
 		if len(pos) != n {
-			return "", usageError(fmt.Sprintf("with --project, expected %d argument(s) and no PROJ/repo, got %d", n, len(pos)))
+			return "", nil, usageError(fmt.Sprintf("with --project, expected %d argument(s) and no PROJ/repo, got %d", n, len(pos)))
 		}
-		return "/rest/default-tasks/latest/projects/" + url.PathEscape(project) + "/tasks", nil
+		return "/rest/default-tasks/latest/projects/" + url.PathEscape(project) + "/tasks", pos, nil
 	}
-	r, _, err := repoOf(pos, n)
+	r, rest, err := repoOf(pos, n)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return r.rest("default-tasks") + "/tasks", nil
+	return r.rest("default-tasks") + "/tasks", rest, nil
+}
+
+// defaultTaskRead returns the default task with this id from the list at path, or nil.
+func defaultTaskRead(cl *client.Client, path, id string) (map[string]any, error) {
+	vals, _, err := cl.GetPaged(path, nil, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vals {
+		if m := decode(v); str(m, "id") == id {
+			return m, nil
+		}
+	}
+	return nil, nil
+}
+
+// defaultTaskFlags registers the fields of add and edit.
+func defaultTaskFlags(fs *flag.FlagSet, desc *string, src, tgt *string) *string {
+	project := fs.String("project", "", "act on the project's default tasks instead of a repo's")
+	fs.StringVar(desc, "description", "", "the task text")
+	fs.StringVar(src, "source", "", "source branch matcher: branch:NAME, pattern:GLOB, model:BRANCH_TYPE or any (add: default any)")
+	fs.StringVar(tgt, "target", "", "target branch matcher (same forms; add: default any)")
+	return project
+}
+
+// repoDefaultTaskAdd is repo default-tasks add. The server needs description, sourceMatcher and
+// targetMatcher (a description alone is a 400), so both matchers default to any.
+func repoDefaultTaskAdd(args []string) error {
+	fs, c := newFlags("repo default-tasks add")
+	applyFlag(fs, c)
+	var desc, src, tgt string
+	project := defaultTaskFlags(fs, &desc, &src, &tgt)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	path, _, err := defaultTasksPath(*project, pos, 0)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(desc) == "" {
+		return usageError("repo default-tasks add needs --description")
+	}
+	if src == "" {
+		src = "any"
+	}
+	if tgt == "" {
+		tgt = "any"
+	}
+	sm, err := refMatcherArg("--source", src)
+	if err != nil {
+		return err
+	}
+	tm, err := refMatcherArg("--target", tgt)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	if !c.apply {
+		return c.would("add default task " + trim(desc, 40) + " (" + refMatcherString(sm) + " -> " + refMatcherString(tm) + ")")
+	}
+	var out map[string]any
+	if err := cl.Post(path, map[string]any{"description": desc, "sourceMatcher": sm, "targetMatcher": tm}, &out); err != nil {
+		return err
+	}
+	line := "added default task"
+	if id := str(out, "id"); id != "" {
+		line += " #" + id
+	}
+	return prDone(c, line, out)
+}
+
+// repoDefaultTaskEdit is repo default-tasks edit: a partial PUT is a 400, so the task is read
+// and the whole body sent back.
+func repoDefaultTaskEdit(args []string) error {
+	fs, c := newFlags("repo default-tasks edit")
+	applyFlag(fs, c)
+	var desc, src, tgt string
+	project := defaultTaskFlags(fs, &desc, &src, &tgt)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	path, rest, err := defaultTasksPath(*project, pos, 1)
+	if err != nil {
+		return err
+	}
+	id, err := prID(rest[0], "default task ID")
+	if err != nil {
+		return err
+	}
+	if desc == "" && src == "" && tgt == "" {
+		return usageError("repo default-tasks edit needs at least one of --description, --source, --target")
+	}
+	var sm, tm map[string]any
+	if src != "" {
+		if sm, err = refMatcherArg("--source", src); err != nil {
+			return err
+		}
+	}
+	if tgt != "" {
+		if tm, err = refMatcherArg("--target", tgt); err != nil {
+			return err
+		}
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	cur, err := defaultTaskRead(cl, path, id)
+	if err != nil {
+		return err
+	}
+	if cur == nil {
+		return fmt.Errorf("no default task #%s", id)
+	}
+	body := map[string]any{"description": str(cur, "description"),
+		"sourceMatcher": reqMatcherBody(cur["sourceMatcher"]), "targetMatcher": reqMatcherBody(cur["targetMatcher"])}
+	var changed []string
+	if desc != "" && desc != str(cur, "description") {
+		body["description"] = desc
+		changed = append(changed, "description")
+	}
+	if sm != nil && refMatcherString(sm) != refMatcherString(cur["sourceMatcher"]) {
+		body["sourceMatcher"] = sm
+		changed = append(changed, "source")
+	}
+	if tm != nil && refMatcherString(tm) != refMatcherString(cur["targetMatcher"]) {
+		body["targetMatcher"] = tm
+		changed = append(changed, "target")
+	}
+	if len(changed) == 0 {
+		return prNoop(c, "default task #"+id+" unchanged", cur)
+	}
+	if !c.apply {
+		return c.would("edit default task #" + id + ": " + strings.Join(changed, ", "))
+	}
+	var out map[string]any
+	if err := cl.Put(path+"/"+id, body, &out); err != nil {
+		return err
+	}
+	return prDone(c, "edited default task #"+id, out)
+}
+
+// repoDefaultTaskDelete is repo default-tasks delete ID...: the server's DELETE succeeds for a
+// missing id, so each id is read first. The server's id-less DELETE (every task of the repo) is
+// deliberately not exposed; `bbs api delete` stays the escape hatch.
+func repoDefaultTaskDelete(args []string) error {
+	fs, c := newFlags("repo default-tasks delete")
+	applyFlag(fs, c)
+	project := fs.String("project", "", "act on the project's default tasks instead of a repo's")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	n := len(pos)
+	if *project == "" && n > 0 && strings.Contains(pos[0], "/") {
+		n-- // the first word is the repo
+	}
+	if n == 0 {
+		return usageError("repo default-tasks delete needs at least one ID")
+	}
+	path, rest, err := defaultTasksPath(*project, pos, n)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, r := range rest {
+		id, err := prID(r, "default task ID")
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	return prEach(ids, func(id string) error {
+		cur, err := defaultTaskRead(cl, path, id)
+		if err != nil {
+			return err
+		}
+		if cur == nil {
+			return prNoop(c, "no default task #"+id, nil)
+		}
+		if !c.apply {
+			return c.would("delete default task #" + id)
+		}
+		if err := cl.Delete(path+"/"+id, nil, nil); err != nil {
+			return err
+		}
+		return prDone(c, "deleted default task #"+id, nil)
+	})
 }
