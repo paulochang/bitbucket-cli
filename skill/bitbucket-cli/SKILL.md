@@ -57,7 +57,7 @@ Details, limits per command, measured sizes: `references/output-and-config.md`.
 | `bbs pr list --role author\|reviewer\|participant [--state S]` | Dashboard across all repos (adds REPO column, no repo arg) |
 | `bbs pr view [R] ID` | `key: value` lines incl. `head` (11-char source head commit), reviewers and merge status (`merge: blocked conflicted`), then description |
 | `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list / commits; both default to all rows (`--limit 0`) |
-| `bbs pr diff [R] ID [--stat] [--path P] [--context N]` | `--stat` = per-file `+a -d` plus totals (cheap); `--path` takes the full repo-relative path (from `--stat`/`pr changes`) and downloads only that file |
+| `bbs pr diff [R] ID [--stat\|--shortstat] [--path P] [--context N]` | `--stat` = per-file `+a -d` plus totals (cheap), `--shortstat` = totals only; `--path` takes the full repo-relative path (from `--stat`/`pr changes`) and downloads only that file |
 | `bbs pr comments [R] ID [--all] [--limit N]` | Every thread complete, replies indented, with `[path:line]`, `[[resolved]]`, `TASK OPEN\|RESOLVED` markers; bodies in full (can be large; pipe through `head` for a first look); no `--start`; `--all` adds approvals and other activity |
 | `bbs pr comment view [R] ID COMMENT_ID` | One comment with its thread context (read-only; `pr comment` without `view` posts) |
 | `bbs api get PATH [--max-bytes N]` | The escape hatch for anything without a command: GET any REST path; prints at most `--max-bytes` (default 65536, 0 = all) and then says so on stderr |

@@ -555,3 +555,52 @@ func prSeqServer(t *testing.T, routes map[string][]seqResp) (*[]prReq, func()) {
 	t.Setenv("BITBUCKET_CONFIG", t.TempDir()+"/config.json")
 	return &reqs, srv.Close
 }
+
+// Shapes measured live on 10.2.9 (diff-stats-summary is an empty schema in the spec).
+const summaryBody = `{"filesChanged":6,"totalDeletions":19,"totalInsertions":72}`
+
+func TestPrDiffShortstat(t *testing.T) {
+	routes := map[string]string{
+		"GET " + prPath + "/9/diff-stats-summary":            summaryBody,
+		"GET " + prPath + "/9/diff-stats-summary/dir/a b.md": `{"filesChanged":1,"totalDeletions":5,"totalInsertions":10}`,
+		"GET " + prPath + "/8/diff-stats-summary":            `{"filesChanged":0,"totalDeletions":0,"totalInsertions":0}`,
+	}
+	cases := []struct {
+		name    string
+		args    []string
+		out     string
+		errOut  string
+		usage   bool
+		wantReq string
+	}{
+		{"plain", []string{"pr", "diff", "P/r", "9", "--shortstat"}, "6 files, +72 -19\n", "", false, "/9/diff-stats-summary"},
+		{"path", []string{"pr", "diff", "P/r", "9", "--shortstat", "--path", "dir/a b.md"}, "1 files, +10 -5\n", "", false, "/9/diff-stats-summary/dir/a b.md"},
+		{"json", []string{"pr", "diff", "P/r", "9", "--shortstat", "--json"}, `{"files":6,"added":72,"deleted":19}` + "\n", "", false, ""},
+		{"raw", []string{"pr", "diff", "P/r", "9", "--shortstat", "--raw"}, summaryBody + "\n", "", false, ""},
+		{"zero", []string{"pr", "diff", "P/r", "8", "--shortstat"}, "", "no results\n", false, ""},
+		{"zero json", []string{"pr", "diff", "P/r", "8", "--shortstat", "--json"}, `{"files":0,"added":0,"deleted":0}` + "\n", "", false, ""},
+		{"with stat", []string{"pr", "diff", "P/r", "9", "--shortstat", "--stat"}, "", "", true, ""},
+		{"with context", []string{"pr", "diff", "P/r", "9", "--shortstat", "--context", "1"}, "", "", true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, done := prServer(t, routes)
+			defer done()
+			out, errOut, err := runBoth(tc.args...)
+			if tc.usage {
+				if !isUsage(err) || len(*reqs) != 0 {
+					t.Fatalf("want usage error before any request: %v %v", err, *reqs)
+				}
+				return
+			}
+			if err != nil || out != tc.out || errOut != tc.errOut {
+				t.Fatalf("%q %q %v", out, errOut, err)
+			}
+			if tc.wantReq != "" {
+				if r := (*reqs)[len(*reqs)-1]; r.path != prPath+tc.wantReq || r.query != "" {
+					t.Fatal(r)
+				}
+			}
+		})
+	}
+}

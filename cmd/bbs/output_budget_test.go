@@ -54,7 +54,7 @@ var helpBudget = map[string]int{
 	"pr commits":         250,   // 214
 	"pr create":          710,   // 614
 	"pr decline":         230,   // 197
-	"pr diff":            340,   // 290
+	"pr diff":            420,   // 360
 	"pr edit":            810,   // 700
 	"pr list":            740,   // 640
 	"pr merge":           410,   // 351

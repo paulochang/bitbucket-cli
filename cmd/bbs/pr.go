@@ -19,7 +19,7 @@ import (
 func init() {
 	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH | --from BRANCH] | --role author|reviewer|participant [--state S]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE; --at = target branch, --from = source branch; --role = dashboard across repos (no repo arg; adds REPO column)
 pr view [PROJ/repo] ID                   key: value lines (incl. merge status), then description
-pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context)
+pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat|--shortstat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context); --shortstat = totals only
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
@@ -363,9 +363,17 @@ func prDiff(args []string) error {
 	path := fs.String("path", "", "only this file")
 	ctx := fs.Int("context", 3, "context lines")
 	stat := fs.Bool("stat", false, "only per-file +/- counts")
+	short := fs.Bool("shortstat", false, "only the totals")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *short {
+		ctxSet := false
+		fs.Visit(func(f *flag.Flag) { ctxSet = ctxSet || f.Name == "context" })
+		if *stat || ctxSet {
+			return usageError("pr diff: --shortstat can't be combined with --stat or --context")
+		}
 	}
 	base, _, err := prWhich(pos)
 	if err != nil {
@@ -374,6 +382,13 @@ func prDiff(args []string) error {
 	cl, err := c.client()
 	if err != nil {
 		return err
+	}
+	if *short {
+		ep := base + "/diff-stats-summary"
+		if p := cleanPath(*path); p != "" {
+			ep += "/" + escPath(p)
+		}
+		return printShortstat(c, cl, ep, nil)
 	}
 	ep := base + ".diff"
 	if p := cleanPath(*path); p != "" {
@@ -465,8 +480,53 @@ func formatStat(files []fstat) string {
 		ta += f.add
 		td += f.d
 	}
-	fmt.Fprintf(&b, "%d files, +%d -%d\n", len(files), ta, td)
+	b.WriteString(formatTotals(len(files), ta, td))
 	return b.String()
+}
+
+// formatTotals is the totals line shared by --stat and --shortstat: "6 files, +72 -19".
+func formatTotals(files, add, del int) string {
+	return fmt.Sprintf("%d files, +%d -%d\n", files, add, del)
+}
+
+// diffSummary is the measured shape of the 10.2 diff-stats-summary endpoints (the spec schema is empty).
+type diffSummary struct {
+	Files   int `json:"filesChanged"`
+	Added   int `json:"totalInsertions"`
+	Deleted int `json:"totalDeletions"`
+}
+
+// shortstatJSON is the --json shape of the totals; field order is the output order.
+type shortstatJSON struct {
+	Files   int `json:"files"`
+	Added   int `json:"added"`
+	Deleted int `json:"deleted"`
+}
+
+// printShortstat fetches a diff-stats-summary endpoint and prints the totals: a line, --json
+// {files,added,deleted}, or --raw the server body. Zero files is "no results" in text mode.
+func printShortstat(c *common, cl *client.Client, ep string, q url.Values) error {
+	var body json.RawMessage
+	if err := cl.Get(ep, q, &body); err != nil {
+		return err
+	}
+	if c.raw {
+		fmt.Println(string(body))
+		return nil
+	}
+	var d diffSummary
+	if err := json.Unmarshal(body, &d); err != nil {
+		return err
+	}
+	if c.json {
+		return writeJSON(shortstatJSON(d))
+	}
+	if d.Files == 0 {
+		noResults()
+		return nil
+	}
+	fmt.Print(formatTotals(d.Files, d.Added, d.Deleted))
+	return nil
 }
 
 func prDiffStat(text string) string { return formatStat(prDiffFiles(text)) }
