@@ -63,7 +63,7 @@ Details, limits per command, measured sizes: `references/output-and-config.md`.
 | `bbs api get PATH [--max-bytes N]` | The escape hatch for anything without a command: GET any REST path; prints at most `--max-bytes` (default 65536, 0 = all) and then says so on stderr |
 | `bbs branch list [R] [--filter T]` / `bbs tag list [R] [--filter T]` | NAME, COMMIT; default branch marked `*`, newest first (`branch list`) |
 | `bbs commit list [R] [--branch REF] [--since REF] [--path P] [--no-merges]` | HASH, DATE, AUTHOR, MESSAGE |
-| `bbs commit view [R] HASH` / `commit diff [R] HASH [--path P] [--context N]` | Header (`commit:` 11-char hash, `date:` YYYY-MM-DD, `parents:`, `message:`) and changed files / diff, both against the first parent |
+| `bbs commit view [R] HASH` / `commit diff [R] HASH [--path P] [--context N\|--shortstat]` | Header (`commit:` 11-char hash, `date:` YYYY-MM-DD, `parents:`, `message:`) and changed files / diff, both against the first parent |
 | `bbs compare [R] --from BASE --to TIP [--commits\|--files\|--stat\|--shortstat\|--diff [--path P] [--context N]]` | Default: commits list then files list; the mode flags are mutually exclusive. Natural git semantics (the CLI swaps the inverted API internally) |
 | `bbs file cat [R] PATH [--at REF] [--lines A:B] [--numbers]` | Raw text; PATH is repo-relative; a 404 says which part is wrong: `not found: PROJ/repo`, `ref X not found in PROJ/repo` or `PATH not found at REF` |
 | `bbs file ls [R] [PATH] [--at REF] [--recursive] [--long]` | One level (dirs end `/`); `--recursive` (`-r`) all files (cap 1000); `--long` (`-l`) sizes |

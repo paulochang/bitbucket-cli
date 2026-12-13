@@ -384,3 +384,33 @@ func TestEscPathAndCleanPath(t *testing.T) {
 	_ = url.Values{}
 	_ = os.Stdout
 }
+
+// Shape measured live on 10.2.9. A merge commit needs since=<first parent> (ADR); the code always sends it.
+func TestCommitDiffShortstat(t *testing.T) {
+	f := newFake(t, map[string]string{
+		rb + "/commits/abcdef1":                         `{"id":"abcdef1","parents":[{"id":"p1"}]}`,
+		rb + "/commits/abc0001":                         `{"id":"abc0001","parents":[{"id":"first1"},{"id":"second2"}]}`,
+		rb + "/commits/abcdef1/diff-stats-summary":      `{"filesChanged":2,"totalDeletions":9,"totalInsertions":45}`,
+		rb + "/commits/abc0001/diff-stats-summary":      summaryBody,
+		rb + "/commits/abcdef1/diff-stats-summary/a.go": `{"filesChanged":1,"totalDeletions":0,"totalInsertions":3}`,
+	})
+	out, se, err := runBoth("commit", "diff", "P/r", "abcdef1", "--shortstat")
+	if err != nil || out != "2 files, +45 -9\n" || se != "" || !f.saw("/commits/abcdef1/diff-stats-summary?since=p1") {
+		t.Fatalf("%q %q %v %v", out, se, err, f.reqs)
+	}
+	out, _, err = runBoth("commit", "diff", "P/r", "abc0001", "--shortstat")
+	if err != nil || out != "6 files, +72 -19\n" || !f.saw("/commits/abc0001/diff-stats-summary?since=first1") {
+		t.Fatalf("%q %v %v", out, err, f.reqs)
+	}
+	out, _, err = runBoth("commit", "diff", "P/r", "abcdef1", "--shortstat", "--path", "a.go", "--json")
+	if err != nil || out != `{"files":1,"added":3,"deleted":0}`+"\n" || !f.saw("/commits/abcdef1/diff-stats-summary/a.go?since=p1") {
+		t.Fatalf("%q %v %v", out, err, f.reqs)
+	}
+	out, _, err = runBoth("commit", "diff", "P/r", "abcdef1", "--shortstat", "--raw")
+	if err != nil || out != `{"filesChanged":2,"totalDeletions":9,"totalInsertions":45}`+"\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if _, _, err := runBoth("commit", "diff", "P/r", "abcdef1", "--shortstat", "--context", "1"); !isUsage(err) {
+		t.Fatalf("want usage error: %v", err)
+	}
+}

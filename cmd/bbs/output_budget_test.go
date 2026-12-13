@@ -33,7 +33,7 @@ var helpBudget = map[string]int{
 	"build":              80,    // 69
 	"build status":       220,   // 190
 	"commit":             330,   // 279
-	"commit diff":        230,   // 198
+	"commit diff":        310,   // 266
 	"commit list":        500,   // 434
 	"commit view":        240,   // 207
 	"compare":            860,   // 746

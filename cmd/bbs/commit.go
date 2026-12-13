@@ -17,7 +17,7 @@ import (
 func init() {
 	register(cmd{name: "commit", order: 60, usage: "commit list [PROJ/repo] [--branch REF] [--since REF] [--path P] [--no-merges]   HASH, DATE, AUTHOR, MESSAGE\n" +
 		"commit view [PROJ/repo] HASH          header lines, then changed files as 'TYPE PATH'\n" +
-		"commit diff [PROJ/repo] HASH [--path P] [--context N]   unified diff vs first parent", run: commitMain})
+		"commit diff [PROJ/repo] HASH [--path P] [--context N | --shortstat]   unified diff vs first parent; --shortstat = totals only", run: commitMain})
 	register(cmd{name: "compare", order: 61, usage: "compare [PROJ/repo] --from BASE --to TIP [--commits|--files|--stat|--shortstat [--path P]|--diff [--path P] [--context N]]   commits+files (default, each capped at --limit; page one with --commits/--files --start N), per-file +/- counts (--stat, like pr diff --stat), totals only (--shortstat), or unified diff of what TIP adds over BASE", run: compareMain})
 }
 
@@ -188,9 +188,17 @@ func commitDiff(args []string) error {
 	fs, c := newFlags("commit diff")
 	path := fs.String("path", "", "restrict to one file")
 	ctx := fs.Int("context", 3, "context lines")
+	short := fs.Bool("shortstat", false, "totals only")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *short {
+		ctxSet := false
+		fs.Visit(func(f *flag.Flag) { ctxSet = ctxSet || f.Name == "context" })
+		if ctxSet {
+			return usageError("commit diff: --shortstat can't be combined with --context")
+		}
 	}
 	r, rest, err := repoOf(pos, 1)
 	if err != nil {
@@ -205,6 +213,13 @@ func commitDiff(args []string) error {
 		return err
 	}
 	q := firstParentQuery(cm)
+	if *short {
+		ep := r.base() + "/commits/" + str(cm, "id") + "/diff-stats-summary"
+		if p := cleanPath(*path); p != "" {
+			ep += "/" + escPath(p)
+		}
+		return printShortstat(c, cl, ep, q)
+	}
 	q.Set("contextLines", strconv.Itoa(*ctx))
 	ep := r.base() + "/commits/" + str(cm, "id") + "/diff"
 	if p := cleanPath(*path); p != "" {
