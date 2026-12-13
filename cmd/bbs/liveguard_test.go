@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"regexp"
@@ -110,7 +111,7 @@ func TestLiveRefused(t *testing.T) {
 //
 // The playground suite (playground_test.go, build tag playground) is the only code that writes to the
 // server, and only to one personal repo. This guard has no build tag so TestPlaygroundGuardRefusesOtherRepos
-// runs in the normal suite, and it is written to refuse before any request: every bbs and git call of
+// runs in the normal suite, and it is written to refuse before any request: every bbs call (and the browse PUT) of
 // the suite passes through it first.
 
 const defaultPlaygroundRepo = "~alice.example/bbs-playground"
@@ -166,10 +167,8 @@ func playgroundAPIRefused(args []string, repo string) string {
 		if len(args) != 2 && !(len(args) == 4 && args[2] == "--max-bytes" && digitsRe.MatchString(args[3])) {
 			return "api get takes only a path and --max-bytes N"
 		}
-	case "post", "put", "delete":
-		if len(args) != 2 {
-			return "api " + args[0] + " takes only a path"
-		}
+	case "post", "delete":
+		return playgroundBranchWriteRefused(args[0], args[1:], repo)
 	default:
 		return "unknown api method " + args[0]
 	}
@@ -213,7 +212,7 @@ func playgroundRefused(args []string, repo string) string {
 	if len(args) == 0 {
 		return "no arguments"
 	}
-	if len(args) == 1 && args[0] == "me" {
+	if len(args) == 1 && (args[0] == "me" || args[0] == "serverinfo") {
 		return ""
 	}
 	if args[0] == "api" {
@@ -253,73 +252,73 @@ func playgroundRefused(args []string, repo string) string {
 	return ""
 }
 
-// playgroundGitURL is the clone URL of the playground on the server at base (BITBUCKET_URL).
-func playgroundGitURL(base, repo string) string {
-	return strings.TrimRight(base, "/") + "/scm/" + repo + ".git"
+// The argv of the branch writes of the playground suite, built here so the suite and the guard tests
+// use the same lists (the guard accepts exactly these shapes). The branches go through REST because
+// git push is not available on every server.
+func pgBranchesPath(repo string) string {
+	return "/rest/branch-utils/latest/projects/" + strings.Replace(repo, "/", "/repos/", 1) + "/branches"
 }
-
-// The argv of every git call of the playground suite, built here so the suite and the guard tests use
-// the same lists (the guard accepts exactly these shapes).
-func pgCloneArgs(base, repo, dir string) []string {
-	return []string{"clone", "-q", "--depth", "1", playgroundGitURL(base, repo), dir}
+func pgBranchCreateArgs(repo, name, start string) []string {
+	return []string{"api", "post", pgBranchesPath(repo), "--body", `{"name":"` + name + `","startPoint":"refs/heads/` + start + `"}`, "--apply"}
 }
-func pgLsFilesArgs() []string { return []string{"ls-files"} }
-func pgCheckoutArgs(branch, base string) []string {
-	return []string{"checkout", "-q", "-b", branch, "origin/" + base}
+func pgBranchDeleteArgs(repo, name string) []string {
+	return []string{"api", "delete", pgBranchesPath(repo), "--body", `{"name":"refs/heads/` + name + `"}`, "--apply"}
 }
-func pgAddArgs() []string { return []string{"add", "-A"} }
-func pgCommitArgs(branch string) []string {
-	return []string{"commit", "-q", "-m", "bbs playground " + branch}
-}
-func pgPushArgs(branch string) []string       { return []string{"push", "-q", "origin", branch} }
-func pgPushDeleteArgs(branch string) []string { return []string{"push", "origin", "--delete", branch} }
 
 func playgroundBranchOK(b string) bool {
-	return strings.HasPrefix(b, playgroundBranchPrefix) && !strings.ContainsAny(b, ":/ \t") && !strings.HasPrefix(b, "-")
+	return strings.HasPrefix(b, playgroundBranchPrefix) && !strings.ContainsAny(b, ":/ \t\"\\") && !strings.HasPrefix(b, "-")
 }
 
-// playgroundGitRefused reports why the git call args must not run ("" = allowed). It accepts only the
-// exact shapes of the pg*Args builders: clone of the playground URL with -q --depth 1, push of a
-// bbs-pg-* branch (or its deletion) to origin, and the local ls-files, checkout -b, add -A and commit.
-func playgroundGitRefused(args []string, base, repo string) string {
-	if len(args) == 0 {
-		return "no arguments"
+var (
+	playgroundBranchUtilsRe = regexp.MustCompile(`^/rest/branch-utils/latest/projects/(~?[\w.-]+)/repos/([\w.-]+)/branches$`)
+	playgroundBrowseRe      = regexp.MustCompile(`^/rest/api/latest/projects/(~?[\w.-]+)/repos/([\w.-]+)/browse/([\w.-]+)$`)
+)
+
+// playgroundBrowseRefused checks the path of the one direct HTTP call of the suite, the multipart
+// PUT that commits a root-level file to a branch (`bbs api` cannot send multipart).
+func playgroundBrowseRefused(path, repo string) string {
+	m := playgroundBrowseRe.FindStringSubmatch(path)
+	if m == nil {
+		return "not a browse path of a root-level file: " + path
 	}
-	url := playgroundGitURL(base, repo)
-	switch args[0] {
-	case "clone":
-		if len(args) == 6 && args[1] == "-q" && args[2] == "--depth" && args[3] == "1" && args[4] == url &&
-			!strings.Contains(args[5], "://") && !strings.HasPrefix(args[5], "-") {
-			return ""
-		}
-		return "clone only as: clone -q --depth 1 " + url + " DIR"
-	case "push":
-		switch {
-		case len(args) == 4 && args[1] == "-q" && args[2] == "origin" && playgroundBranchOK(args[3]):
-			return ""
-		case len(args) == 4 && args[1] == "origin" && args[2] == "--delete" && playgroundBranchOK(args[3]):
-			return ""
-		}
-		return "push only to origin, one " + playgroundBranchPrefix + "* branch"
-	case "checkout":
-		if len(args) == 5 && args[1] == "-q" && args[2] == "-b" && playgroundBranchOK(args[3]) &&
-			strings.HasPrefix(args[4], "origin/") && !strings.HasPrefix(args[4], "origin/-") {
-			return ""
-		}
-	case "add":
-		if len(args) == 2 && args[1] == "-A" {
-			return ""
-		}
-	case "commit":
-		if len(args) == 4 && args[1] == "-q" && args[2] == "-m" && strings.HasPrefix(args[3], "bbs playground "+playgroundBranchPrefix) {
-			return ""
-		}
-	case "ls-files":
-		if len(args) == 1 {
-			return ""
-		}
+	if !strings.EqualFold(m[1]+"/"+m[2], repo) {
+		return "browse path is for another repo: " + path
 	}
-	return "git " + strings.Join(args, " ") + " is not an allowed call"
+	return ""
+}
+
+// playgroundBranchWriteRefused checks `api post|delete` on the branches of the playground: exactly
+// `PATH --body {"name":...} --apply`, and the name is a bbs-pg-* branch (post: with an optional
+// startPoint of a refs/heads/ ref; delete: refs/heads/bbs-pg-*).
+func playgroundBranchWriteRefused(method string, rest []string, repo string) string {
+	if len(rest) != 4 || rest[1] != "--body" || rest[3] != "--apply" {
+		return "api " + method + " takes only PATH --body JSON --apply"
+	}
+	if m := playgroundBranchUtilsRe.FindStringSubmatch(playgroundUnescape(rest[0])); m == nil || !strings.EqualFold(m[1]+"/"+m[2], repo) {
+		return "api " + method + " only on the playground's branch-utils branches: " + rest[0]
+	}
+	var b struct {
+		Name       string `json:"name"`
+		StartPoint string `json:"startPoint"`
+	}
+	dec := json.NewDecoder(strings.NewReader(rest[2]))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
+		return "bad branch body: " + err.Error()
+	}
+	name := b.Name
+	if method == "delete" {
+		if !strings.HasPrefix(name, "refs/heads/") || b.StartPoint != "" {
+			return "delete body must be {name: refs/heads/" + playgroundBranchPrefix + "*}"
+		}
+		name = strings.TrimPrefix(name, "refs/heads/")
+	} else if b.StartPoint != "" && (!strings.HasPrefix(b.StartPoint, "refs/heads/") || strings.ContainsAny(b.StartPoint, " \\")) {
+		return "startPoint must be a refs/heads/ ref"
+	}
+	if !playgroundBranchOK(name) {
+		return "branch name must be " + playgroundBranchPrefix + "* without slashes: " + name
+	}
+	return ""
 }
 
 func TestPlaygroundGuardRefusesOtherRepos(t *testing.T) {
@@ -352,7 +351,7 @@ func TestPlaygroundGuardRefusesOtherRepos(t *testing.T) {
 		{[]string{"repo", "default-tasks", "--project=ACME", pg}, true},
 		{[]string{"pr", "list", pg, "-R", "ACME/acme-site"}, true},
 		{[]string{"project", "list"}, true},
-		{[]string{"serverinfo"}, true},
+		{[]string{"serverinfo", "x"}, true},
 		{[]string{"me", "extra"}, true},
 		{[]string{"build", "required", "add", "ACME/acme-site", "--key", "k", "--ref", "any", "--apply"}, true},
 		{[]string{"compare", pg, "--from", "a", "--to", "ACME/acme-site"}, true},
@@ -393,53 +392,53 @@ func TestPlaygroundGuardRefusesOtherRepos(t *testing.T) {
 	}
 }
 
-func TestPlaygroundGitGuard(t *testing.T) {
-	const base, pg = "https://host/git/", defaultPlaygroundRepo
-	good := playgroundGitURL(base, pg)
-	if good != "https://host/git/scm/~alice.example/bbs-playground.git" {
-		t.Fatal(good)
-	}
-	// the exact argument lists the suite builds are allowed
+func TestPlaygroundBranchWrites(t *testing.T) {
+	const pg = defaultPlaygroundRepo
 	br := playgroundBranchPrefix + "x1-a"
-	for _, args := range [][]string{
-		pgCloneArgs(base, pg, "/tmp/d/clone"), pgLsFilesArgs(), pgCheckoutArgs(br, "main"), pgAddArgs(),
-		pgCommitArgs(br), pgPushArgs(br), pgPushDeleteArgs(br),
-	} {
-		if why := playgroundGitRefused(args, base, pg); why != "" {
+	for _, args := range [][]string{pgBranchCreateArgs(pg, br, "main"), pgBranchDeleteArgs(pg, br), {"serverinfo"}} {
+		if why := playgroundRefused(args, pg); why != "" {
 			t.Errorf("%v refused: %s", args, why)
 		}
 	}
+	path := pgBranchesPath(pg)
+	if path != "/rest/branch-utils/latest/projects/~alice.example/repos/bbs-playground/branches" {
+		t.Fatal(path)
+	}
 	for _, args := range [][]string{
-		{"clone", "https://host/git/scm/ACME/acme-site.git", "dir"},
-		{"clone", "-q", "--depth", "1", "https://host/git/scm/ACME/acme-site.git", "dir"},
-		{"clone", "-q", "--depth", "1", good, "https://evil/x.git"},
-		{"clone", "-q", "--depth", "1", good, "-oProxyCommand=x"},
-		{"clone", "-c", "core.sshCommand=x", "-q", "--depth", "1", good, "dir"},
-		{"clone", "--config", "x=y", "-q", "--depth", "1", good, "dir"},
-		{"clone", "--upload-pack=x", "-q", "--depth", "1", good, "dir"},
-		{"clone", "--template=/x", "-q", "--depth", "1", good, "dir"},
-		{"clone", "dir"},
-		{"push", "origin", "main"},
-		{"push", "-q", "origin", "main"},
-		{"push", "origin", "--delete", "main"},
-		{"push", "-q", "https://host/git/scm/ACME/x.git", br},
-		{"push", "-q", "origin", br + ":main"},
-		{"push", "-q", "origin", "bbs-pg-a/b"},
-		{"push", "--force", "-q", "origin", br},
-		{"push", "-q", "origin", "--delete", br},
-		{"push"},
-		{"checkout", "-q", "-b", br, "https://evil/x"},
-		{"checkout", "main"},
-		{"add", "f.txt"},
-		{"commit", "-q", "-m", "x"},
-		{"config", "core.hooksPath", "/x"},
-		{"rev-parse", "HEAD"},
-		{"fetch", "origin"},
-		{"remote", "set-url", "origin", "x"},
-		nil,
+		pgBranchCreateArgs(pg, "main", "main"),
+		pgBranchDeleteArgs(pg, "main"),
+		pgBranchCreateArgs("ACME/acme-site", br, "main"),
+		pgBranchDeleteArgs("~other/x", br),
+		pgBranchCreateArgs(pg, br+"/x", "main"),
+		pgBranchCreateArgs(pg, br, "main\" "),
+		{"api", "post", path, "--body", `{"name":"` + br + `"}`}, // no --apply
+		{"api", "post", path, "--body", `{"name":"` + br + `","force":true}`},
+		{"api", "post", path, "--body", `{"name":"` + br + `","startPoint":"https://x/y"}`},
+		{"api", "delete", path, "--body", `{"name":"` + br + `"}`, "--apply"},
+		{"api", "delete", path, "--body", `{"name":"refs/heads/` + br + `","startPoint":"refs/heads/main"}`, "--apply"},
+		{"api", "post", path + "/x", "--body", `{"name":"` + br + `"}`, "--apply"},
+		{"api", "put", path, "--body", `{"name":"` + br + `"}`, "--apply"},
+		{"api", "post", "/rest/api/latest/projects/~alice.example/repos/bbs-playground/pull-requests/1/merge", "--body", "{}", "--apply"},
+		{"api", "post", path, "--body-file", "-", "--apply"},
 	} {
-		if playgroundGitRefused(args, base, pg) == "" {
+		if playgroundRefused(args, pg) == "" {
 			t.Errorf("%v allowed", args)
+		}
+	}
+	for path, ok := range map[string]bool{
+		"/rest/api/latest/projects/~alice.example/repos/bbs-playground/browse/pg-x1-a.txt": true,
+		"/rest/api/latest/projects/~ALICE.example/repos/bbs-playground/browse/README.md":   true,
+		"/rest/api/latest/projects/~alice.example/repos/bbs-playground/browse/dir/a.txt":   false,
+		"/rest/api/latest/projects/~alice.example/repos/bbs-playground/browse/..%2fa":      false,
+		"/rest/api/latest/projects/~alice.example/repos/bbs-playground/browse/a?x=1":       false,
+		"/rest/api/latest/projects/~alice.example/repos/bbs-playground/browse/":            false,
+		"/rest/api/latest/projects/ACME/repos/acme-site/browse/a.txt":                    false,
+		"/rest/api/latest/projects/~alice.example/repos/other/browse/a.txt":                false,
+		"/rest/api/1.0/projects/~alice.example/repos/bbs-playground/browse/a.txt":          false,
+		"/x/rest/api/latest/projects/~alice.example/repos/bbs-playground/browse/a.txt":     false,
+	} {
+		if got := playgroundBrowseRefused(path, pg) == ""; got != ok {
+			t.Errorf("%s: allowed=%v, want %v", path, got, ok)
 		}
 	}
 }

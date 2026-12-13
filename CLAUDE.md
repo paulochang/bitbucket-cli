@@ -18,7 +18,7 @@ go install ./cmd/bbs                                        # reinstall ~/go/bin
 BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
 ```
 
-Playground write suite (`cmd/bbs/playground_test.go`, build tag `playground`): the only test code that writes to a server, and only to `~alice.example/bbs-playground` (`BBS_PLAYGROUND_REPO` may name another personal `~USER/repo`). It needs your go: it pushes branches, opens, edits, merges and declines PRs and cleans up after itself.
+Playground write suite (`cmd/bbs/playground_test.go`, build tag `playground`): the only test code that writes to a server, and only to `~alice.example/bbs-playground` (`BBS_PLAYGROUND_REPO` may name another personal `~USER/repo`). It needs your go: it creates `bbs-pg-*` branches and commits files to them over REST (no git: branch-utils plus the browse PUT), opens, edits, merges and declines PRs and cleans up after itself.
 
 ```bash
 # everyday write token only (1Password Environment); the admin steps are skipped
@@ -28,7 +28,7 @@ BBS_PLAYGROUND=1 op run --environment "$OP_ENV_BITBUCKET" -- go test -tags playg
 BBS_PLAYGROUND=1 op run --environment "$OP_ENV_BITBUCKET" -- op run --env-file=FILE -- go test -tags playground -count=1 -run Playground ./cmd/bbs/
 ```
 
-The admin token is a personal token that also reaches other repos, so the suite uses it as `BITBUCKET_TOKEN` for the admin calls only. The guard in `liveguard_test.go` (`playgroundRefused`, `playgroundGitRefused`, tested by `TestPlaygroundGuardRefusesOtherRepos`, `TestPlaygroundFlagSpellings`, `TestPlaygroundGitGuard` and `TestPlaygroundOwnerOK` in the normal suite; git argv comes from the `pg*Args` builders, which the guard accepts exactly, and the suite also requires the repo owner to be the token's user) refuses any bbs or git call that names another repo before it runs. Pass the suite only values without a slash (branches, files, texts): the guard cannot tell them from a `PROJ/repo`. Never run the suite against anything but the playground, and never add reviewers or other users in it.
+The admin token is a personal token that also reaches other repos, so the suite uses it as `BITBUCKET_TOKEN` for the admin calls only. The guard in `liveguard_test.go` (`playgroundRefused`, `playgroundBrowseRefused`, tested by `TestPlaygroundGuardRefusesOtherRepos`, `TestPlaygroundFlagSpellings`, `TestPlaygroundBranchWrites` and `TestPlaygroundOwnerOK` in the normal suite; the only `api` writes it accepts are the `pgBranchCreateArgs`/`pgBranchDeleteArgs` shapes on `bbs-pg-*` branches, and the suite also requires the repo owner to be the token's user) refuses any bbs call that names another repo before it runs. The one direct HTTP call, `pgPutFile` (the multipart browse PUT that `bbs api` cannot send), checks its path with `playgroundBrowseRefused` first, uses the everyday token only and follows no redirect. Pass the suite only values without a slash (branches, files, texts): the guard cannot tell them from a `PROJ/repo`. Never run the suite against anything but the playground, and never add reviewers or other users in it.
 
 The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
