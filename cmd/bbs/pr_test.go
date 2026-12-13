@@ -616,3 +616,34 @@ func TestPrDiffShortstat(t *testing.T) {
 		})
 	}
 }
+
+// Multi-line anchors are built from the 10.2 spec and the playground (no live data on the ACME server): **assumed, not
+// verified live**. line/lineType are the LAST line of the range; multilineMarker{startLine,startLineType} is the first.
+func TestPrCommentsMultiline(t *testing.T) {
+	cases := []struct{ name, anchor, loc string }{
+		{"single line", `{"path":"a.go","line":12,"lineType":"ADDED","fileType":"TO"}`, "a.go:12"},
+		{"range added", `{"path":"a.go","line":15,"lineType":"ADDED","fileType":"TO","multilineMarker":{"startLine":10,"startLineType":"ADDED"},"multilineSpan":{"dstSpanStart":10,"dstSpanEnd":15}}`, "a.go:10-15"},
+		{"range removed", `{"path":"a.go","line":15,"lineType":"REMOVED","fileType":"FROM","multilineMarker":{"startLine":10,"startLineType":"REMOVED"},"multilineSpan":{"srcSpanStart":10,"srcSpanEnd":15}}`, "a.go:10-15 (old)"},
+		{"range context", `{"path":"a.go","line":15,"lineType":"CONTEXT","fileType":"TO","multilineMarker":{"startLine":10,"startLineType":"CONTEXT"}}`, "a.go:10-15"},
+		{"mixed removed to added", `{"path":"a.go","line":15,"lineType":"ADDED","fileType":"TO","multilineMarker":{"startLine":12,"startLineType":"REMOVED"},"multilineSpan":{"srcSpanStart":12,"srcSpanEnd":14,"dstSpanStart":10,"dstSpanEnd":15}}`, "a.go:12(old)-15"},
+		{"mixed added to removed", `{"path":"a.go","line":9,"lineType":"REMOVED","fileType":"FROM","multilineMarker":{"startLine":12,"startLineType":"ADDED"}}`, "a.go:12-9(old)"},
+		{"orphaned range", `{"path":"a.go","line":15,"lineType":"ADDED","fileType":"TO","orphaned":true,"multilineMarker":{"startLine":10,"startLineType":"ADDED"}}`, "a.go:10-15 (outdated)"},
+		{"start equals end", `{"path":"a.go","line":15,"lineType":"ADDED","fileType":"TO","multilineMarker":{"startLine":15,"startLineType":"ADDED"}}`, "a.go:15"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			acts := `{"isLastPage":true,"values":[{"action":"COMMENTED","commentAction":"ADDED","createdDate":1,"commentAnchor":` + tc.anchor +
+				`,"comment":{"id":1,"text":"hi","createdDate":1,"author":{"name":"x"}}}]}`
+			_, done := prServer(t, map[string]string{"GET " + prPath + "/9/activities": acts})
+			defer done()
+			out := capture(func() {
+				if err := prComments([]string{"P/r", "9"}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if want := "#1 x " + day(1) + " " + tc.loc + ": hi\n"; out != want {
+				t.Fatalf("\n got %q\nwant %q", out, want)
+			}
+		})
+	}
+}

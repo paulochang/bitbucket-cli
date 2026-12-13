@@ -9,6 +9,7 @@
 - `pr view` shows `comments: N` and `tasks: N open, M resolved` (and `queued: yes` for a PR in the merge queue), read with `withProperties=true`; `pr view --raw` and `--json` now include `properties`.
 - `pr view` shows `diff: 6 files, +72 -19` from `diff-stats-summary` (one more request per view; `--json` adds `diffStats`, `--raw` skips it).
 - `pr list` marks a PR waiting in the merge queue with a `[queued] ` title prefix.
+- `pr comments` shows a multi-line comment as `path:12-15` (`12(old)-15` when it starts on a removed line and ends on an added one; built from the 10.2 spec, not yet seen on the live server), and `pr comment view` gains a `location:` line.
 - Breaking: the `(diff truncated by server...)` note of `compare --stat` and of the text diffs moved from stdout to stderr, like every other status line.
 - New `commit diff --shortstat`: the totals of one commit against its first parent.
 

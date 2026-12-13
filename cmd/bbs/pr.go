@@ -21,12 +21,12 @@ func init() {
 pr view [PROJ/repo] ID                   key: value lines (incl. comments, tasks, diff totals, merge status), then description
 pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat|--shortstat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context); --shortstat = totals only
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
-pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
+pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line[-END]] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft] [--apply]   (write)
 pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready] [--apply]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)"; "#N unchanged" is a nothing-to-do (stderr); reviewers: use pr reviewer   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
-pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
+pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date [location] version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen] [--apply]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
 pr comment delete [PROJ/repo] ID COMMENT_ID [--apply]   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID [--apply]   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id"; "#id already open|resolved" is a nothing-to-do; refuses a task and a reply (pass the root id)   (write)
@@ -810,6 +810,56 @@ func prActivityLine(a map[string]any) string {
 	return s
 }
 
+// prLocation renders a comment anchor as path[:LINE[-END]][ (old)][ (outdated)]. The anchor's
+// line is the last line of a range; multilineMarker.startLine is the first (10.2, built from the
+// spec: assumed, not verified live). Sides: the end is old when fileType is FROM, the start when
+// startLineType is REMOVED (CONTEXT follows the end). Same side: one " (old)" suffix. Different
+// sides: the old end is marked on its own number, "12(old)-15" or "12-9(old)".
+func prLocation(anchor map[string]any) string {
+	if anchor == nil {
+		return ""
+	}
+	loc := str(anchor, "path")
+	endOld := str(anchor, "fileType") == "FROM" // line refers to the pre-change file
+	suffix := ""
+	if l := str(anchor, "line"); l != "" {
+		loc += ":"
+		start := str(prMap(anchor, "multilineMarker"), "startLine")
+		if start == "" || start == l {
+			loc += l
+			if endOld {
+				suffix = " (old)"
+			}
+		} else {
+			startOld := endOld
+			if t := str(prMap(anchor, "multilineMarker"), "startLineType"); t == "REMOVED" || t == "ADDED" {
+				startOld = t == "REMOVED"
+			}
+			switch {
+			case startOld == endOld:
+				loc += start + "-" + l
+				if endOld {
+					suffix = " (old)"
+				}
+			case startOld:
+				loc += start + "(old)-" + l
+			default:
+				loc += start + "-" + l + "(old)"
+			}
+		}
+	} else if endOld && loc != "" {
+		suffix = " (old)"
+	}
+	if loc == "" {
+		return ""
+	}
+	loc += suffix
+	if o, _ := anchor["orphaned"].(bool); o {
+		loc += " (outdated)"
+	}
+	return loc
+}
+
 // prWriteComment renders a comment and its replies. The anchor of an inline
 // comment lives on the activity (commentAnchor), not on the comment itself.
 func prWriteComment(b *strings.Builder, cm map[string]any, depth int, anchor map[string]any) {
@@ -818,20 +868,8 @@ func prWriteComment(b *strings.Builder, cm map[string]any, depth int, anchor map
 	if anchor == nil {
 		anchor = prMap(cm, "anchor")
 	}
-	if anchor != nil {
-		loc := str(anchor, "path")
-		if l := str(anchor, "line"); l != "" {
-			loc += ":" + l
-		}
-		if loc != "" {
-			if str(anchor, "fileType") == "FROM" {
-				loc += " (old)" // line refers to the pre-change file
-			}
-			if o, _ := anchor["orphaned"].(bool); o {
-				loc += " (outdated)"
-			}
-			head += " " + loc
-		}
+	if loc := prLocation(anchor); loc != "" {
+		head += " " + loc
 	}
 	if str(cm, "severity") == "BLOCKER" {
 		st := str(cm, "state")
@@ -1508,7 +1546,7 @@ func prCommentView(args []string) error {
 		return ""
 	}
 	pairs := []string{"id", str(cm, "id"), "author", str(cm, "author", "name"), "date", day(prMillis(cm, "createdDate")),
-		"version", str(cm, "version")}
+		"location", prLocation(prMap(cm, "anchor")), "version", str(cm, "version")}
 	if isReply {
 		pairs = append(pairs, "root", rid)
 	}
