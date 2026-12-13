@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-13)
 
 - Version 0.2.0 targets the Bitbucket Data Center 10.2 REST API.
 - New `pr diff --shortstat`: the totals line (`6 files, +72 -19`) from the server's `diff-stats-summary`, in one small request.
