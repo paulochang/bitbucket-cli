@@ -205,13 +205,13 @@ func TestB2PrCommentsCompleteThreads(t *testing.T) {
 func TestB2PrCommentsLimitCapsThreads(t *testing.T) {
 	var reqs []string
 	b2Activities(t, b2Pages(), &reqs)
-	out, _, err := runBoth("pr", "comments", "P/r", "9", "--limit", "1")
+	out, se, err := runBoth("pr", "comments", "P/r", "9", "--limit", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "#5 al 1970-01-01 a.go:3: five\n  #7 bob 1970-01-01: reply\n(more: 1 threads, --limit 0)\n"
-	if out != want {
-		t.Fatalf("%q\nwant %q", out, want)
+	want := "#5 al 1970-01-01 a.go:3: five\n  #7 bob 1970-01-01: reply\n"
+	if out != want || se != "(more: 1 threads, --limit 0)\n" {
+		t.Fatalf("%q %q\nwant %q", out, se, want)
 	}
 	out, errOut, err := runBoth("pr", "comments", "P/r", "9", "--limit", "1", "--json")
 	if err != nil {

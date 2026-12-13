@@ -209,24 +209,17 @@ func pageFlags(fs *flag.FlagSet) *paging {
 	return p
 }
 
-// moreHint prints "(more: --start N)" as the last stdout line when next != nil.
+// moreHint prints "(more: --start N)" to stderr when next != nil. Stdout
+// carries records only, in every mode, so a pipe (grep, cut) never drops or
+// mangles the hint.
 func moreHint(next *int) {
-	if next != nil {
-		fmt.Printf("(more: --start %d)\n", *next)
-	}
-}
-
-// moreHintErr is moreHint for --json/--raw output: the hint goes to stderr so
-// stdout stays valid JSON.
-func moreHintErr(next *int) {
 	if next != nil {
 		fmt.Fprintf(os.Stderr, "(more: --start %d)\n", *next)
 	}
 }
 
 // emitList handles --json/--raw output for list commands: prints the values as a
-// JSON array (pruned unless --raw; "(more: --start N)" goes to stderr so stdout
-// stays valid JSON) and returns true. In text mode it returns false and the
+// JSON array (pruned unless --raw; the more-hint goes to stderr) and returns true. In text mode it returns false and the
 // caller prints rows with printTSV followed by moreHint(next).
 func (c *common) emitList(vals []json.RawMessage, next *int) (bool, error) {
 	if !c.json && !c.raw {
@@ -243,7 +236,7 @@ func (c *common) emitList(vals []json.RawMessage, next *int) (bool, error) {
 	if err := c.printGeneric(arr); err != nil {
 		return true, err
 	}
-	moreHintErr(next)
+	moreHint(next)
 	return true, nil
 }
 
@@ -289,10 +282,25 @@ func writeJSON(v any) error {
 	return enc.Encode(v)
 }
 
-// printTSV prints a header line then tab-separated rows (no padding); "(none)" if no rows.
+// noResults is the one place that says "nothing found" in text mode: stdout
+// stays empty and stderr gets "no results" (exit 0). --json and --raw print []
+// and stay silent, so they never call it.
+//
+// When stdout still carries data and only one part of it is empty (the files of
+// a commit, one of compare's two lists), the part is named: "no results: PART".
+func noResults(part ...string) {
+	if len(part) > 0 && part[0] != "" {
+		fmt.Fprintln(os.Stderr, "no results: "+part[0])
+		return
+	}
+	fmt.Fprintln(os.Stderr, "no results")
+}
+
+// printTSV prints a header line then tab-separated rows (no padding); with no
+// rows it prints nothing (not even the header) and calls noResults.
 func printTSV(header []string, rows [][]string) {
 	if len(rows) == 0 {
-		fmt.Println("(none)")
+		noResults()
 		return
 	}
 	fmt.Println(strings.Join(header, "\t"))

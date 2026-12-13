@@ -39,6 +39,7 @@ func TestHelperMain(t *testing.T) {
 	if os.Getenv("BBS_HELPER_MAIN") != "1" {
 		t.Skip("helper")
 	}
+	logInTests = true // the child's main() should log, into its temporary home
 	os.Args = []string{"bbs"}
 	if a := os.Getenv("BBS_HELPER_ARGS"); a != "" {
 		os.Args = append(os.Args, strings.Split(a, "\x1f")...)

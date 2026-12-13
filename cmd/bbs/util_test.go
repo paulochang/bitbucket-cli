@@ -86,15 +86,15 @@ func capture(f func()) string {
 
 func TestPrintTSVAndMore(t *testing.T) {
 	n := 25
-	out := capture(func() {
+	out, se := captureBoth(func() {
 		printTSV([]string{"A", "B"}, [][]string{{"1", "x\ty\nz"}, {"2", "w"}})
 		moreHint(&n)
 	})
-	if out != "A\tB\n1\tx y z\n2\tw\n(more: --start 25)\n" {
-		t.Fatalf("%q", out)
+	if out != "A\tB\n1\tx y z\n2\tw\n" || se != "(more: --start 25)\n" {
+		t.Fatalf("%q %q", out, se)
 	}
-	if out := capture(func() { printTSV([]string{"A"}, nil); moreHint(nil) }); out != "(none)\n" {
-		t.Fatalf("%q", out)
+	if out, se := captureBoth(func() { printTSV([]string{"A"}, nil); moreHint(nil) }); out != "" || se != "no results\n" {
+		t.Fatalf("%q %q", out, se)
 	}
 	if trim("abcdefghij", 8) != "abcde..." {
 		t.Fatal(trim("abcdefghij", 8))

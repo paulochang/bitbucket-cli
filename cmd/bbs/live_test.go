@@ -115,12 +115,16 @@ func bbsIn(t *testing.T, dir string, args ...string) liveRes {
 	return liveRes{liveRedact(so.String()), liveRedact(se.String()), code}
 }
 
+// lastStderr is the stderr of the latest ok() call, which table() checks when stdout is empty.
+var lastStderr string
+
 func bbs(t *testing.T, args ...string) liveRes { t.Helper(); return bbsIn(t, "", args...) }
 
 // ok runs and requires exit 0, returning stdout.
 func ok(t *testing.T, args ...string) string {
 	t.Helper()
 	r := bbs(t, args...)
+	lastStderr = r.err
 	if r.code != 0 {
 		t.Fatalf("bbs %s: exit %d, stderr: %s", strings.Join(args, " "), r.code, firstN(r.err, 300))
 	}
@@ -162,18 +166,21 @@ func lines(s string) []string {
 func table(t *testing.T, out string, header ...string) (rows [][]string, more bool) {
 	t.Helper()
 	ls := lines(out)
-	if len(ls) == 0 {
-		t.Fatalf("empty output, want header %v", header)
-	}
-	if ls[len(ls)-1] == "(none)" && len(ls) == 1 {
+	if len(ls) == 0 { // an empty list prints nothing on stdout; stderr must say why
+		if !strings.Contains(lastStderr, "no results") {
+			t.Fatalf("empty stdout without `no results` on stderr: %q", firstN(lastStderr, 200))
+		}
 		return nil, false
 	}
 	if got := strings.Split(ls[0], "\t"); strings.Join(got, "|") != strings.Join(header, "|") {
 		t.Fatalf("header = %q, want %v", ls[0], header)
 	}
 	ls = ls[1:]
-	if n := len(ls); n > 0 && reMore.MatchString(ls[n-1]) {
-		more, ls = true, ls[:n-1]
+	// the more-hint is on stderr (of the latest ok() call), never in the rows
+	for _, l := range strings.Split(lastStderr, "\n") {
+		if reMore.MatchString(l) {
+			more = true
+		}
 	}
 	for _, l := range ls {
 		cols := strings.Split(l, "\t")
@@ -371,10 +378,10 @@ func TestLiveBranchesTagsCommits(t *testing.T) {
 			}
 		}
 		hash, other = rows[0][0], rows[1][0]
-		// the more-hint must be the very last line
+		// the more-hint is on stderr, not on stdout
 		ls := lines(ok(t, "commit", "list", f.repo, "--limit", "2"))
-		if !reMore.MatchString(ls[len(ls)-1]) {
-			t.Errorf("last line = %q", ls[len(ls)-1])
+		if reMore.MatchString(ls[len(ls)-1]) || !reMore.MatchString(strings.TrimSpace(lastStderr)) {
+			t.Errorf("last stdout line = %q, stderr = %q", ls[len(ls)-1], lastStderr)
 		}
 	})
 	if hash == "" {
@@ -442,6 +449,7 @@ func TestLiveFiles(t *testing.T) {
 		}
 		for _, l := range ls {
 			if reMore.MatchString(l) {
+				t.Errorf("more-hint on stdout: %q", l)
 				continue
 			}
 			if !strings.HasSuffix(l, ".md") {
@@ -498,7 +506,7 @@ func TestLiveCompareAndBuild(t *testing.T) {
 				t.Errorf("compare main..%s printed nothing", b)
 			}
 			st := lines(ok(t, "compare", f.repo, "--from", "main", "--to", b, "--stat"))
-			if len(st) == 1 && st[0] == "(no diff)" {
+			if len(st) == 0 { // no diff: empty stdout
 				continue
 			}
 			if len(st) < 2 || !reTotals.MatchString(st[len(st)-1]) {
@@ -509,7 +517,7 @@ func TestLiveCompareAndBuild(t *testing.T) {
 	})
 	t.Run("build status", func(t *testing.T) {
 		out := ok(t, "build", "status", f.repo, "main")
-		if strings.TrimSpace(out) == "(none)" {
+		if strings.TrimSpace(out) == "" {
 			return
 		}
 		table(t, out, "STATE", "KEY", "NAME", "DATE", "URL")
@@ -561,9 +569,12 @@ func TestLivePullRequests(t *testing.T) {
 	t.Run("pr list --limit 1 more-hint", func(t *testing.T) {
 		out := ok(t, "pr", "list", f.repo, "--state", "ALL", "--limit", "1")
 		ls := lines(out)
-		// Only assert the hint's position when the repo has more than one PR.
-		if len(ls) > 2 && !reMore.MatchString(ls[len(ls)-1]) {
-			t.Errorf("last line %q", ls[len(ls)-1])
+		// Only assert the hint when the repo has more than one PR; it is on stderr.
+		if len(ls) > 2 && !reMore.MatchString(strings.TrimSpace(lastStderr)) {
+			t.Errorf("stderr %q, want the more-hint", lastStderr)
+		}
+		if reMore.MatchString(ls[len(ls)-1]) {
+			t.Errorf("more-hint on stdout: %q", ls[len(ls)-1])
 		}
 	})
 	t.Run("pr view", func(t *testing.T) {
@@ -606,6 +617,7 @@ func TestLivePullRequests(t *testing.T) {
 		}
 		for _, l := range ls {
 			if reMore.MatchString(l) {
+				t.Errorf("more-hint on stdout: %q", l)
 				continue
 			}
 			if !reChange.MatchString(l) {

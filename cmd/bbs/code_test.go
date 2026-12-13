@@ -246,8 +246,8 @@ func TestFileLsAndFind(t *testing.T) {
 	if out := runOut(t, "file", "ls", "P/r", "src", "-r"); out != "src/x.go\nsrc/y/z.go\n" {
 		t.Fatalf("%q", out)
 	}
-	if out := runOut(t, "file", "ls", "P/r", "-r", "--limit", "2"); out != "a.md\nsrc/x.go\n(more: --start 2)\n" {
-		t.Fatalf("%q", out)
+	if out, se, _ := runBoth("file", "ls", "P/r", "-r", "--limit", "2"); out != "a.md\nsrc/x.go\n" || se != "(more: --start 2)\n" {
+		t.Fatalf("%q %q", out, se)
 	}
 	if out := runOut(t, "file", "find", "P/r", "*.go"); out != "src/x.go\nsrc/y/z.go\n" {
 		t.Fatalf("%q", out)
@@ -337,8 +337,8 @@ func TestBranchTagBuild(t *testing.T) {
 	if !f.saw("orderBy=MODIFICATION") || !f.saw("filterText=m") {
 		t.Errorf("%v", f.reqs)
 	}
-	if out := runOut(t, "tag", "list", "P/r"); out != "(none)\n" {
-		t.Fatalf("%q", out)
+	if out, se, _ := runBoth("tag", "list", "P/r"); out != "" || se != "no results\n" {
+		t.Fatalf("%q %q", out, se)
 	}
 	out := runOut(t, "build", "status", "P/r", "feature/x") // a ref: resolved through /commits?until=
 	if !strings.Contains(out, "SUCCESSFUL\tK\tN\t") || !strings.HasSuffix(out, "\thttp://ci/1\n") || !f.saw("until=feature%2Fx") {
@@ -351,9 +351,9 @@ func TestSearch(t *testing.T) {
 		"/rest/search/latest/search": `{"code":{"count":7,"isLastPage":false,"nextStart":2,"values":[{"file":"a/b.go","hitCount":1,"repository":{"slug":"r","project":{"key":"P"}},
 		"hitContexts":[[{"line":1,"text":"ctx"},{"line":2,"text":"x := &lt;<em>foo</em>&gt;"}]]}]}}`,
 	})
-	out := runOut(t, "search", "foo", "bar", "--project", "p", "--repo", "P/r", "--ext", ".go", "--limit", "2", "--start", "0")
-	if out != "P/r:a/b.go\n  2: x := <foo>\n(7 files)\n(more: --start 2)\n" {
-		t.Fatalf("%q", out)
+	out, se, _ := runBoth("search", "foo", "bar", "--project", "p", "--repo", "P/r", "--ext", ".go", "--limit", "2", "--start", "0")
+	if out != "P/r:a/b.go\n  2: x := <foo>\n(7 files)\n" || se != "(more: --start 2)\n" {
+		t.Fatalf("%q %q", out, se)
 	}
 	var body struct {
 		Query    string

@@ -339,11 +339,11 @@ func fileLs(args []string) error {
 		if err := c.printJSON(out); err != nil {
 			return err
 		}
-		moreHintErr(next)
+		moreHint(next)
 		return nil
 	}
 	if len(entries) == 0 {
-		fmt.Println("(none)")
+		noResults()
 	}
 	for _, e := range entries {
 		switch {
@@ -367,11 +367,11 @@ func printPaths(c *common, paths []string, next *int) error {
 		if err := c.printJSON(paths); err != nil {
 			return err
 		}
-		moreHintErr(next)
+		moreHint(next)
 		return nil
 	}
 	if len(paths) == 0 {
-		fmt.Println("(none)")
+		noResults()
 	}
 	for _, p := range paths {
 		fmt.Println(p)

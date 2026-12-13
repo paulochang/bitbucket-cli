@@ -21,15 +21,15 @@ func cmpFake(t *testing.T) *fakeServer {
 
 func TestCompareDefaultModeHints(t *testing.T) {
 	cmpFake(t)
-	out, _, err := runBoth("compare", "P/r", "--from", "a", "--to", "b", "--limit", "1")
+	out, se, err := runBoth("compare", "P/r", "--from", "a", "--to", "b", "--limit", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "(more: --commits --start 1)\n\nADD n.txt\n(more: --files --start 5)\n") {
-		t.Fatalf("%q", out)
+	if out != "HASH\tDATE\tAUTHOR\tMESSAGE\naaaaaaaaaaa\t\tx\tm1\n\nADD n.txt\n" || se != "(more: --commits --start 1)\n(more: --files --start 5)\n" {
+		t.Fatalf("%q %q", out, se)
 	}
-	if strings.Contains(out, "(more: --start") {
-		t.Fatalf("plain hint in default mode: %q", out)
+	if strings.Contains(se, "(more: --start") {
+		t.Fatalf("plain hint in default mode: %q", se)
 	}
 }
 
@@ -49,16 +49,16 @@ func TestCompareDefaultJSONHintsToStderr(t *testing.T) {
 
 func TestCompareSingleListModes(t *testing.T) {
 	f := cmpFake(t)
-	out, _, err := runBoth("compare", "P/r", "--from", "a", "--to", "b", "--commits", "--limit", "1", "--start", "0")
-	if err != nil || out != "HASH\tDATE\tAUTHOR\tMESSAGE\naaaaaaaaaaa\t\tx\tm1\n(more: --start 1)\n" {
-		t.Fatalf("%q %v", out, err)
+	out, se, err := runBoth("compare", "P/r", "--from", "a", "--to", "b", "--commits", "--limit", "1", "--start", "0")
+	if err != nil || out != "HASH\tDATE\tAUTHOR\tMESSAGE\naaaaaaaaaaa\t\tx\tm1\n" || se != "(more: --start 1)\n" {
+		t.Fatalf("%q %q %v", out, se, err)
 	}
 	if f.saw("/compare/changes") {
 		t.Error("--commits fetched changes")
 	}
-	out, _, err = runBoth("compare", "P/r", "--from", "a", "--to", "b", "--files", "--limit", "1", "--start", "3")
-	if err != nil || out != "ADD n.txt\n(more: --start 5)\n" {
-		t.Fatalf("%q %v", out, err)
+	out, se, err = runBoth("compare", "P/r", "--from", "a", "--to", "b", "--files", "--limit", "1", "--start", "3")
+	if err != nil || out != "ADD n.txt\n" || se != "(more: --start 5)\n" {
+		t.Fatalf("%q %q %v", out, se, err)
 	}
 	if !f.saw("/compare/changes?from=b&limit=1&start=3&to=a") {
 		t.Error("--start not sent for --files")

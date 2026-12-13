@@ -66,10 +66,12 @@ func buildUsage() string {
 	}
 	b.WriteString(`
 Repo args: PROJ/repo as first positional; omitted = inferred from 'git remote get-url origin'.
-Lists: tab-separated with one header line; if more results exist the last line is '(more: --start N)'.
+Lists: tab-separated with one header line; if more results exist stderr gets '(more: --start N)' (stdout carries records only). No results: empty stdout, 'no results' on stderr, exit 0 (when only part of the output is empty: 'no results: PART'; --json/--raw: [], silent).
 All commands accept --json (pruned), --raw (full response), --insecure, --ca-file; a flag value that looks like a flag (-x, --x) must be written --flag=-x; list commands accept --limit N (default 25, 0 = all) and --start N (exceptions: pr changes|commits and file ls default to all, file ls --recursive to 1000, file find to 200; search --limit counts files and 0 = the server's default; pr comments has --limit on threads only, no --start).
+--json keeps Bitbucket's REST field names, minus links, avatars, nulls and empty values; repository and project objects collapse to 'PROJ/repo' and 'KEY'.
 Writes: a command marked (write) is a dry run until --apply (reads run, nothing is sent; one "would ..." line on stdout); no-ops print "nothing to do: ..." and skipped items "warning: ..." on stderr, exit 0.
 Help: 'bbs help <command>' or 'bbs <command> [sub] -h' prints just that usage and flags.
+Usage log: failed runs are logged locally to <config dir>/bbs.log (0600): args (--body, --description, --title, --message values redacted), error text, cwd; BBS_LOG=off disables it, BBS_LOG=all also logs successes.
 Environment: BITBUCKET_URL BITBUCKET_TOKEN BITBUCKET_INSECURE BITBUCKET_CA_FILE BITBUCKET_CONFIG BBS_LOG BBS_LOG_FILE
 `)
 	return b.String()

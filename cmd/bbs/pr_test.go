@@ -362,8 +362,8 @@ func TestPrDiffEmptyPathHint(t *testing.T) {
 	if out != "(no diff for .lsp.json; paths are repo-relative, see 'bbs pr changes')\n" {
 		t.Fatalf("%q", out)
 	}
-	if out := capture(func() { prDiff([]string{"P/r", "9"}) }); out != "(no diff)\n" {
-		t.Fatalf("%q", out)
+	if out, se := captureBoth(func() { prDiff([]string{"P/r", "9"}) }); out != "" || se != "no results\n" {
+		t.Fatalf("%q %q", out, se)
 	}
 }
 

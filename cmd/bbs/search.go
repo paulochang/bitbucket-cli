@@ -154,11 +154,11 @@ func searchMain(args []string) error {
 		if err := writeJSON(map[string]any{"total": resp.Code.Count, "results": out}); err != nil {
 			return err
 		}
-		moreHintErr(next)
+		moreHint(next)
 		return nil
 	}
 	if len(resp.Code.Values) == 0 {
-		fmt.Println("(none)")
+		noResults()
 		return nil
 	}
 	for _, v := range resp.Code.Values {

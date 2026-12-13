@@ -21,6 +21,8 @@ func logFile(t *testing.T) string {
 	p := filepath.Join(t.TempDir(), "bbs.log")
 	t.Setenv("BBS_LOG_FILE", p)
 	t.Setenv("BBS_LOG", "")
+	logInTests = true // logRun is a no-op under go test unless a test opts in
+	t.Cleanup(func() { logInTests = false })
 	return p
 }
 
@@ -173,6 +175,8 @@ func TestLogRunCreatesDir(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "new", "bbs.log")
 	t.Setenv("BBS_LOG_FILE", p)
 	t.Setenv("BBS_LOG", "")
+	logInTests = true
+	t.Cleanup(func() { logInTests = false })
 	logRun([]string{"nosuch"}, unknownError("x"), 2, "unknown", 0)
 	if len(logLines(t, p)) != 1 {
 		t.Error("record not written to a new directory")
@@ -249,21 +253,21 @@ func TestLogCommand(t *testing.T) {
 	})
 	t.Run("limit and more hint", func(t *testing.T) {
 		seedLog(t, p, recA, recB, recC, recD)
-		out := runOut(t, "log", "--limit", "2")
-		if !strings.HasSuffix(out, "(more: --start 2)\n") || strings.Count(out, "\n") != 4 {
-			t.Errorf("%q", out)
+		out, se, _ := runBoth("log", "--limit", "2")
+		if se != "(more: --start 2)\n" || strings.Count(out, "\n") != 3 {
+			t.Errorf("%q %q", out, se)
 		}
-		out = runOut(t, "log", "--limit", "2", "--start", "2")
-		if strings.Contains(out, "(more:") || !strings.Contains(out, "2026-10-21") {
-			t.Errorf("%q", out)
+		out, se, _ = runBoth("log", "--limit", "2", "--start", "2")
+		if se != "" || !strings.Contains(out, "2026-10-21") {
+			t.Errorf("%q %q", out, se)
 		}
 	})
 }
 
 func TestLogCommandEmptyAndMissing(t *testing.T) {
 	p := logFile(t)
-	if out := runOut(t, "log"); out != "(none)\n" {
-		t.Errorf("missing file: %q", out)
+	if out, se, _ := runBoth("log"); out != "" || se != "no results\n" {
+		t.Errorf("missing file: %q %q", out, se)
 	}
 	if out := runOut(t, "log", "--json"); out != "[]\n" {
 		t.Errorf("missing file --json: %q", out)

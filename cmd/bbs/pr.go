@@ -406,7 +406,11 @@ func prDiff(args []string) error {
 			}
 			return writeJSON(rows)
 		}
-		fmt.Print(prDiffStat(text))
+		if s := prDiffStat(text); s != "" {
+			fmt.Print(s)
+		} else {
+			noResults()
+		}
 		return nil
 	}
 	if text == "" {
@@ -414,7 +418,7 @@ func prDiff(args []string) error {
 			fmt.Printf("(no diff for %s; paths are repo-relative, see 'bbs pr changes')\n", p)
 			return nil
 		}
-		fmt.Println("(no diff)")
+		noResults()
 		return nil
 	}
 	fmt.Print(text)
@@ -449,9 +453,10 @@ type fstat struct {
 	add, d int
 }
 
+// formatStat renders per-file counts and totals; "" when there are no files.
 func formatStat(files []fstat) string {
 	if len(files) == 0 {
-		return "(no diff)\n"
+		return ""
 	}
 	var b strings.Builder
 	ta, td := 0, 0
@@ -660,14 +665,14 @@ func prComments(args []string) error {
 	}
 	events = append(events, threads...)
 	if len(events) == 0 {
-		fmt.Println("(none)")
+		noResults()
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].ts < events[j].ts })
 	for _, e := range events {
 		fmt.Println(e.text)
 	}
 	if hidden > 0 {
-		fmt.Printf("(more: %d threads, --limit 0)\n", hidden)
+		fmt.Fprintf(os.Stderr, "(more: %d threads, --limit 0)\n", hidden)
 	}
 	return nil
 }

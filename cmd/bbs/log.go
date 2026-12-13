@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +26,13 @@ func init() {
 
 // logMaxBytes is the size at which bbs.log is rotated to bbs.log.1 (a var so tests can lower it).
 var logMaxBytes int64 = 1 << 20
+
+// logInTests lets logRun write while running under go test (it is a no-op
+// there otherwise, so a test can never reach a real usage log). Log tests set it.
+var logInTests bool
+
+// logTestHook, when set, runs inside logRun's recover scope (tests make it panic).
+var logTestHook func()
 
 // logRecord is one JSONL line of bbs.log.
 type logRecord struct {
@@ -64,6 +72,13 @@ func logKind(err error) string {
 // runs are logged; BBS_LOG=all adds successes and -h, BBS_LOG=off disables it.
 // It never changes output or exit code: every error here is ignored.
 func logRun(args []string, err error, code int, kind string, dur time.Duration) {
+	if testing.Testing() && !logInTests {
+		return
+	}
+	defer func() { _ = recover() }() // a bug in logging must never break the tool
+	if logTestHook != nil {
+		logTestHook()
+	}
 	mode := strings.ToLower(os.Getenv("BBS_LOG"))
 	if mode == "off" || (code == 0 && mode != "all") {
 		return
@@ -84,7 +99,7 @@ func logRun(args []string, err error, code int, kind string, dur time.Duration) 
 			rec.Status = ce.Status
 		}
 	}
-	line, jerr := json.Marshal(rec)
+	line, jerr := fitRecord(rec)
 	if jerr != nil {
 		return
 	}
@@ -101,6 +116,68 @@ func logRun(args []string, err error, code int, kind string, dur time.Duration) 
 	}
 	defer f.Close()
 	_, _ = f.Write(append(line, '\n'))
+}
+
+// logLineMax caps one JSONL record (without its newline). It stays below
+// PIPE_BUF (4096), so an O_APPEND write of the line is never interleaved with
+// another process's.
+const logLineMax = 4000
+
+// fitRecord marshals rec, shortening the error text first, then the args (and
+// the cwd as a last resort), with a "…" marker until the line fits logLineMax.
+func fitRecord(rec logRecord) ([]byte, error) {
+	for range 1000 {
+		line, err := json.Marshal(rec)
+		if err != nil || len(line) <= logLineMax {
+			return line, err
+		}
+		over := len(line) - logLineMax + len("…")
+		switch {
+		case len(rec.Err) > len("…"):
+			rec.Err = cutMark(rec.Err, over)
+		case len(rec.Args) > 0 && longestArg(rec.Args) > 16:
+			i := longestArg(rec.Args)
+			rec.Args = append([]string(nil), rec.Args...)
+			rec.Args[i] = cutMark(rec.Args[i], over)
+		case len(rec.Args) > 1:
+			// drop trailing args (about "over" bytes at once), ending in a marker
+			n, cut := len(rec.Args)-1, 0
+			for n > 1 && cut < over {
+				cut += len(rec.Args[n]) + 4
+				n--
+			}
+			rec.Args = append(rec.Args[:n:n], "…")
+		case len(rec.Cwd) > len("…"):
+			rec.Cwd = cutMark(rec.Cwd, over)
+		default:
+			return line, nil
+		}
+	}
+	return json.Marshal(rec)
+}
+
+// longestArg returns the index of the longest element of args.
+func longestArg(args []string) int {
+	best := 0
+	for i, a := range args {
+		if len(a) > len(args[best]) {
+			best = i
+		}
+	}
+	return best
+}
+
+// cutMark removes at least n bytes from the end of s (never splitting a rune)
+// and appends "…". An s too short to cut becomes just "…".
+func cutMark(s string, n int) string {
+	keep := len(s) - n
+	if keep <= 0 {
+		return "…"
+	}
+	for keep > 0 && !utf8.RuneStart(s[keep]) {
+		keep--
+	}
+	return s[:keep] + "…"
 }
 
 // buildRev is the VCS revision the binary was built from (11 chars, "+dirty"
@@ -245,7 +322,7 @@ func logMain(args []string) error {
 		if err := c.printJSON(out); err != nil {
 			return err
 		}
-		moreHintErr(next)
+		moreHint(next)
 		return nil
 	}
 	rows := make([][]string, len(page))
@@ -368,7 +445,7 @@ func logGroups(c *common, recs []logEntry, p *paging) error {
 		if err := c.printJSON(out); err != nil {
 			return err
 		}
-		moreHintErr(next)
+		moreHint(next)
 		return nil
 	}
 	rows := make([][]string, len(page))

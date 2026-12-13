@@ -145,7 +145,7 @@ func commitView(args []string) error {
 		if err := c.printJSON(out); err != nil {
 			return err
 		}
-		moreHintErr(next)
+		moreHint(next)
 		return nil
 	}
 	var ms int64
@@ -160,16 +160,18 @@ func commitView(args []string) error {
 	if msg, _ := cm["message"].(string); msg != "" {
 		fmt.Printf("message:\n%s\n", strings.TrimRight(msg, "\n"))
 	}
-	fmt.Println()
-	printChanges(vals)
+	if len(vals) > 0 {
+		fmt.Println()
+	}
+	printChanges(vals, "files")
 	moreHint(next)
 	return nil
 }
 
-// printChanges prints "TYPE PATH" lines ("(none)" if empty); the caller prints any more-hint.
-func printChanges(vals []json.RawMessage) {
+// printChanges prints "TYPE PATH" lines (noResults if empty); the caller prints any more-hint.
+func printChanges(vals []json.RawMessage, part ...string) {
 	if len(vals) == 0 {
-		fmt.Println("(none)")
+		noResults(part...)
 		return
 	}
 	for _, v := range vals {
@@ -219,7 +221,7 @@ func commitDiff(args []string) error {
 					fmt.Printf("(no diff for %s; paths are repo-relative, see 'bbs commit view')\n", p)
 					return nil
 				}
-				fmt.Println("(none)")
+				noResults()
 				return nil
 			}
 			fmt.Print(text)
@@ -256,7 +258,7 @@ func printDiff(c *common, cl *client.Client, ep string, q url.Values) error {
 	}
 	n := renderDiff(os.Stdout, d)
 	if n == 0 {
-		fmt.Println("(none)")
+		noResults()
 	}
 	if d.Truncated {
 		fmt.Println("(diff truncated by server)")
@@ -341,7 +343,11 @@ func compareMain(args []string) error {
 			}
 			return writeJSON(rows)
 		}
-		fmt.Print(formatStat(stats))
+		if s := formatStat(stats); s != "" {
+			fmt.Print(s)
+		} else {
+			noResults()
+		}
 		if d.Truncated {
 			fmt.Println("(diff truncated by server: counts incomplete)")
 		}
@@ -396,28 +402,38 @@ func compareMain(args []string) error {
 		if err := writeJSON(out); err != nil {
 			return err
 		}
-		modeHintErr("--commits", cnext)
-		modeHintErr("--files", next)
+		modeHint("--commits", cnext)
+		modeHint("--files", next)
 		return nil
 	}
-	printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, commitRows(commits))
-	modeHint("--commits", cnext)
-	fmt.Println()
-	printChanges(changes)
-	modeHint("--files", next)
+	// Both lists empty: a bare "no results" (stdout is empty). One empty: the
+	// other prints and stderr names the missing part. A blank line separates
+	// the lists only when both print.
+	if len(commits) == 0 && len(changes) == 0 {
+		noResults()
+	} else {
+		if len(commits) > 0 {
+			printTSV([]string{"HASH", "DATE", "AUTHOR", "MESSAGE"}, commitRows(commits))
+			modeHint("--commits", cnext)
+		} else {
+			noResults("commits")
+		}
+		if len(changes) > 0 {
+			if len(commits) > 0 {
+				fmt.Println()
+			}
+			printChanges(changes)
+			modeHint("--files", next)
+		} else {
+			noResults("files")
+		}
+	}
 	return nil
 }
 
 // modeHint prints "(more: --commits --start N)": the default compare output has
 // two lists, so the hint names the single-list mode that pages the truncated one.
 func modeHint(mode string, next *int) {
-	if next != nil {
-		fmt.Printf("(more: %s --start %d)\n", mode, *next)
-	}
-}
-
-// modeHintErr is modeHint for --json/--raw output (stderr).
-func modeHintErr(mode string, next *int) {
 	if next != nil {
 		fmt.Fprintf(os.Stderr, "(more: %s --start %d)\n", mode, *next)
 	}
