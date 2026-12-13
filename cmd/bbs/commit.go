@@ -276,7 +276,7 @@ func printDiff(c *common, cl *client.Client, ep string, q url.Values) error {
 		noResults()
 	}
 	if d.Truncated {
-		fmt.Println("(diff truncated by server)")
+		fmt.Fprintln(os.Stderr, "(diff truncated by server)")
 	}
 	return nil
 }
@@ -386,7 +386,7 @@ func compareMain(args []string) error {
 			noResults()
 		}
 		if d.Truncated {
-			fmt.Println(note)
+			fmt.Fprintln(os.Stderr, note)
 		}
 		return nil
 	}

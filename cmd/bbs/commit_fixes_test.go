@@ -274,8 +274,9 @@ func TestCompareStatTruncatedTotals(t *testing.T) {
 	if !strings.HasPrefix(out, "+1 -0 a\n+2 -0 b\n40 files, +500 -100\n") || strings.Contains(out, "2 files") {
 		t.Fatalf("%q", out)
 	}
-	if note := out + se; !strings.Contains(note, "totals from the server") {
-		t.Fatalf("note does not say where the totals came from: %q", note)
+	// status lines go to stderr: stdout carries records only
+	if se != "(diff truncated by server: per-file counts incomplete, totals from the server)\n" || strings.Contains(out, "truncated") {
+		t.Fatalf("note placement: %q %q", out, se)
 	}
 	if !f.saw("/compare/diff-stats-summary?from=HEAD&to=main") {
 		t.Fatalf("summary query: %v", f.reqs)
@@ -289,7 +290,12 @@ func TestCompareStatTruncatedTotals(t *testing.T) {
 	// the summary failing falls back to the summed totals and the old note
 	newFake(t, map[string]string{rb + "/compare/diff": trunc})
 	out, se, err = runBoth("compare", "P/r", "--from", "a", "--to", "b", "--stat")
-	if err != nil || !strings.Contains(out, "2 files, +3 -0\n") || !strings.Contains(out+se, "counts incomplete") {
+	if err != nil || !strings.HasSuffix(out, "2 files, +3 -0\n") || se != "(diff truncated by server: counts incomplete)\n" {
+		t.Fatalf("%q %q %v", out, se, err)
+	}
+	// --diff: the note is on stderr too, in text mode; --json stays silent about it on stdout
+	out, se, err = runBoth("compare", "P/r", "--from", "a", "--to", "b", "--diff")
+	if err != nil || strings.Contains(out, "truncated") || se != "(diff truncated by server)\n" {
 		t.Fatalf("%q %q %v", out, se, err)
 	}
 }

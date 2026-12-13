@@ -6,6 +6,7 @@
 - New `pr diff --shortstat`: the totals line (`6 files, +72 -19`) from the server's `diff-stats-summary`, in one small request.
 - New `compare --shortstat`: the same totals for `--from BASE --to TIP` (the inverted `from`/`to` of the server is swapped as for the other compare modes).
 - `compare --stat` on a diff the server truncated takes its totals line from the server's `diff-stats-summary` instead of the incomplete sum, and the note says so.
+- Breaking: the `(diff truncated by server...)` note of `compare --stat` and of the text diffs moved from stdout to stderr, like every other status line.
 - New `commit diff --shortstat`: the totals of one commit against its first parent.
 
 ## 0.1.0 (2026-12-13)
