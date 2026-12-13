@@ -552,3 +552,47 @@ func readBody(inline, file, inlineName, fileName, need string) (string, error) {
 	}
 	return s, nil
 }
+
+// anyList returns v as a list ("" -> nil when it is not one).
+func anyList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+// yesNo renders a JSON bool as yes/no (anything else, including absent, is no).
+func yesNo(v any) string {
+	if b, _ := v.(bool); b {
+		return "yes"
+	}
+	return "no"
+}
+
+// refMatcherString prints a server ref matcher the way --ref takes it: branch:main,
+// pattern:release/*, model:production, any. An absent matcher is "". The server's
+// type.id is BRANCH (id refs/heads/NAME), PATTERN (id GLOB), MODEL_BRANCH (id the
+// branch type), ANY_REF; any other type prints as lower-cased type:id.
+func refMatcherString(v any) string {
+	m, _ := v.(map[string]any)
+	if m == nil {
+		return ""
+	}
+	id := str(m, "id")
+	switch t := str(m, "type", "id"); t {
+	case "BRANCH":
+		if d := str(m, "displayId"); d != "" {
+			return "branch:" + d
+		}
+		return "branch:" + strings.TrimPrefix(id, "refs/heads/")
+	case "PATTERN":
+		return "pattern:" + id
+	case "MODEL_BRANCH":
+		return "model:" + id
+	case "ANY_REF":
+		return "any"
+	default:
+		if t == "" {
+			return id
+		}
+		return strings.ToLower(t) + ":" + id
+	}
+}

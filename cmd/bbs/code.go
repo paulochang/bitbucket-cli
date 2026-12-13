@@ -12,7 +12,7 @@ import (
 func init() {
 	register(cmd{name: "branch", order: 50, usage: "branch list [PROJ/repo] [--filter TEXT]   NAME, COMMIT (default branch marked with *), newest first", run: branchMain})
 	register(cmd{name: "tag", order: 51, usage: "tag list [PROJ/repo] [--filter TEXT]      NAME, COMMIT", run: tagMain})
-	register(cmd{name: "build", order: 90, usage: "build status [PROJ/repo] COMMIT_OR_REF   STATE, KEY, NAME, DATE, URL", run: buildMain})
+	register(cmd{name: "build", order: 90, usage: "build status [PROJ/repo] COMMIT_OR_REF   STATE, KEY, NAME, DATE, URL\nbuild required [PROJ/repo]   required-build conditions: ID, KEYS (build parent keys), REF, EXEMPT, PR, QUEUE", run: buildMain})
 }
 
 // repo identifies a repository; base() is its REST root.
@@ -20,6 +20,11 @@ type repo struct{ proj, slug string }
 
 func (r repo) base() string {
 	return client.API + "/projects/" + url.PathEscape(r.proj) + "/repos/" + url.PathEscape(r.slug)
+}
+
+// rest is the root of a plugin REST area for this repo: /rest/AREA/latest/projects/P/repos/R.
+func (r repo) rest(area string) string {
+	return "/rest/" + area + "/latest/projects/" + url.PathEscape(r.proj) + "/repos/" + url.PathEscape(r.slug)
 }
 
 // repoOf resolves the repo for a command with n required non-repo positionals.
@@ -123,7 +128,49 @@ func refList(kind, endpoint string, args []string) error {
 }
 
 func buildMain(args []string) error {
-	return dispatch("build", subs{"status": buildStatus}, args)
+	return dispatch("build", subs{
+		"status":   buildStatus,
+		"required": buildRequired,
+	}, args)
+}
+
+// buildRequired is build required: the repo's required-build conditions, from the
+// required-builds plugin (/rest/required-builds/latest/...).
+func buildRequired(args []string) error {
+	fs, c := newFlags("build required")
+	pg := pageFlags(fs)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	r, _, err := repoOf(pos, 0)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	vals, next, err := cl.GetPaged(r.rest("required-builds")+"/conditions", nil, pg.limit, pg.start)
+	if err != nil {
+		return err
+	}
+	if done, err := c.emitList(vals, next); done || err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, v := range vals {
+		m := decode(v)
+		var keys []string
+		for _, k := range anyList(m["buildParentKeys"]) {
+			keys = append(keys, fmt.Sprint(k))
+		}
+		rows = append(rows, []string{str(m, "id"), strings.Join(keys, ","), refMatcherString(m["refMatcher"]),
+			refMatcherString(m["exemptRefMatcher"]), yesNo(m["requiredForPullRequest"]), yesNo(m["requiredForMergeQueue"])})
+	}
+	printTSV([]string{"ID", "KEYS", "REF", "EXEMPT", "PR", "QUEUE"}, rows)
+	moreHint(next)
+	return nil
 }
 
 func buildStatus(args []string) error {

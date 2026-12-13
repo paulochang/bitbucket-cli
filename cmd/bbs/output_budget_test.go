@@ -30,7 +30,8 @@ var helpBudget = map[string]int{
 	"api put":            490,   // 425
 	"branch":             120,   // 100
 	"branch list":        300,   // 260
-	"build":              80,    // 69
+	"build":              210,   // 178
+	"build required":     270,   // 230
 	"build status":       220,   // 190
 	"commit":             330,   // 279
 	"commit diff":        310,   // 266

@@ -70,6 +70,7 @@ Details, limits per command, measured sizes: `references/output-and-config.md`.
 | `bbs file find [R] PATTERN [--at REF]` | Cap 200. `*` does not cross `/`, `**` does; plain text = case-insensitive substring |
 | `bbs search QUERY... [--project P] [--repo PROJ/repo] [--ext E]` | Code search; `--repo` needs the full `PROJ/repo`; `--limit`/`--start` count files, not hits |
 | `bbs build status [R] COMMIT_OR_REF` | STATE, KEY, NAME, DATE, URL; no builds = empty stdout and `no results` on stderr |
+| `bbs build required [R]` | Required-build conditions: ID, KEYS (build parent keys), REF, EXEMPT, PR, QUEUE |
 | `bbs log [--kind K] [--since YYYY-MM-DD] [--group] [--all] [--limit N] [--start N]` | The local usage log (failed runs), newest first; `--group` collapses to COUNT, KIND, COMMAND, ERROR |
 
 Review, find-a-PR-by-source-branch and explore-a-repo workflows: `references/read-commands.md`.
@@ -116,7 +117,7 @@ Every failed run (exit 1 or 2) is appended to `bbs.log` next to `config.json`, i
 
 | File | Covers | Read it when |
 |---|---|---|
-| `references/read-commands.md` | Full rows of the longer read commands (`pr view|changes|diff|comments`, `pr comment view`, `api get`, `commit`, `compare`, `file`, `search`, `build status`, `log`) and the review and exploring workflows | you need a flag, an output column or an edge case of a read command |
+| `references/read-commands.md` | Full rows of the longer read commands (`pr view|changes|diff|comments`, `pr comment view`, `api get`, `commit`, `compare`, `file`, `search`, `build status|required`, `log`) and the review and exploring workflows | you need a flag, an output column or an edge case of a read command |
 | `references/pr-writes.md` | Full rows of every write command, no-op and error forms, workflows for resolved threads, open tasks, reviewers and retitling | you are about to run a write the user asked for, or a write failed |
 | `references/output-and-config.md` | Output conventions (per-command default limits, partial empties, measured sizes), connection details (redirects, context path, token source) and the usage log | a list looks cut or empty, you need per-command default limits or `--json` sizes, or a connection problem is unclear |
 | `references/server-notes.md` | Error and 401 wording, Bitbucket Server specifics (users, participants, system user, missing endpoints) and known gaps | an error message is unclear, a result looks odd, or you wonder if something is supported |

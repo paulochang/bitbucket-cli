@@ -17,6 +17,7 @@
 - New `pr comment --line START-END` for a multi-line comment (with `--start-line-type` when the first line is on the other side); `--line` is now text, `N` or `START-END`.
 - `pr merge` prints `queued #N (merge queue)` when the server put the PR in a merge queue instead of merging it, and a new `--bypass-queue` merges at once (repo admin; without it `forbidden: bypassing the merge queue needs repo admin`). A message-less 409 on merge is explained from the merge status (conflict with the target or a PR ahead in the queue, or the vetoes). `pr comments --all` shows `MERGE_QUEUE_ADDED`, `MERGE_QUEUE_EJECTED` with its reason, and `(queued 32s)` on `MERGED`.
 - New `pr reaction add|remove [PROJ/repo] ID COMMENT_ID EMOTICON`: react to a comment or remove your reaction (`reacted thumbsup on #C`; `nothing to do` when already so; an unknown shortcut suggests close ones).
+- New `build required [PROJ/repo]`: the repo's required-build conditions (`ID`, `KEYS`, `REF`, `EXEMPT`, `PR`, `QUEUE`), with ref matchers printed as `branch:main`, `pattern:release/*`, `model:production` or `any`.
 
 ## 0.1.0 (2026-12-13)
 

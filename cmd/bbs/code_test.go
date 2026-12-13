@@ -414,3 +414,33 @@ func TestCommitDiffShortstat(t *testing.T) {
 		t.Fatalf("want usage error: %v", err)
 	}
 }
+
+// Shapes of the required-builds plugin as recorded on the playground (~alice.example/bbs-playground, 10.2.9, admin token).
+const reqCond = "/rest/required-builds/latest/projects/P/repos/r/conditions"
+
+func TestBuildRequired(t *testing.T) {
+	newFake(t, map[string]string{reqCond: `{"values":[
+	{"id":1,"buildParentKeys":["bbs-ci","lint"],"refMatcher":{"id":"refs/heads/main","displayId":"main","type":{"id":"BRANCH"}},"exemptRefMatcher":{"id":"refs/heads/hotfix","displayId":"refs/heads/hotfix","type":{"id":"BRANCH"}},"requiredForPullRequest":true,"requiredForMergeQueue":false},
+	{"id":2,"buildParentKeys":["ci"],"refMatcher":{"id":"release/*","displayId":"release/*","type":{"id":"PATTERN"}},"requiredForPullRequest":false,"requiredForMergeQueue":true},
+	{"id":3,"buildParentKeys":["ci"],"refMatcher":{"id":"production","displayId":"Production","type":{"id":"MODEL_BRANCH"}},"requiredForPullRequest":true,"requiredForMergeQueue":true},
+	{"id":4,"buildParentKeys":["ci"],"refMatcher":{"id":"ANY_REF_MATCHER_ID","displayId":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"requiredForPullRequest":true,"requiredForMergeQueue":true}
+	],"isLastPage":true}`})
+	want := "ID\tKEYS\tREF\tEXEMPT\tPR\tQUEUE\n" +
+		"1\tbbs-ci,lint\tbranch:main\tbranch:refs/heads/hotfix\tyes\tno\n" +
+		"2\tci\tpattern:release/*\t\tno\tyes\n" +
+		"3\tci\tmodel:production\t\tyes\tyes\n" +
+		"4\tci\tany\t\tyes\tyes\n"
+	if out := runOut(t, "build", "required", "P/r"); out != want {
+		t.Fatalf("%q\nwant %q", out, want)
+	}
+	if out := runOut(t, "build", "required", "P/r", "--json"); !strings.Contains(out, `"buildParentKeys":["bbs-ci","lint"]`) || !strings.HasPrefix(out, "[") {
+		t.Fatalf("%q", out)
+	}
+	newFake(t, map[string]string{reqCond: `{"values":[],"isLastPage":true}`})
+	if out, se, err := runBoth("build", "required", "P/r"); err != nil || out != "" || se != "no results\n" {
+		t.Fatalf("%q %q %v", out, se, err)
+	}
+	if out, se, _ := runBoth("build", "required", "P/r", "--json"); out != "[]\n" || se != "" {
+		t.Fatalf("%q %q", out, se)
+	}
+}
