@@ -43,7 +43,7 @@ var helpBudget = map[string]int{
 	"file ls":            670,   // 579
 	"log":                800,   // 693
 	"me":                 110,   // 95
-	"pr":                 5120,  // 4449
+	"pr":                 6020,  // 5229
 	"pr approve":         340,   // 291
 	"pr changes":         250,   // 214
 	"pr comment":         1460,  // 1264
@@ -59,6 +59,9 @@ var helpBudget = map[string]int{
 	"pr list":            740,   // 640
 	"pr merge":           630,   // 542
 	"pr needs-work":      340,   // 291
+	"pr reaction":        460,   // 397
+	"pr reaction add":    390,   // 332
+	"pr reaction remove": 320,   // 275
 	"pr reviewer":        610,   // 529
 	"pr reviewer add":    610,   // 526
 	"pr reviewer remove": 310,   // 263

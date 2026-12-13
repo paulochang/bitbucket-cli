@@ -78,7 +78,7 @@ Full rows, flags and edge cases: `references/read-commands.md`.
 
 ## Write commands: dry run, then ask first
 
-Every **Write** command (`pr create`, `pr edit`, `pr comment` including `edit` and `delete`, `pr thread` and `pr task` reopen|resolve, `pr reviewer` add|remove, `pr approve`, `pr unapprove`, `pr needs-work`, `pr merge`, `pr decline`, `api post|put|delete`) is a dry run until `--apply`. It runs the reads it needs (version, comment, reviewers), sends no POST, PUT or DELETE and prints one line on stdout, exit 0: `would approve #9 (add --apply)`, `would comment on #9: 42 chars (add --apply)`, `would merge #9 into main (add --apply)`. A write with several steps prints one combined line (`would reopen #10, reply to #11 on #9: 1 char, resolve #10 again`). Under `--json` it is `{"dryRun":true,"would":"..."}`, with `dry run: add --apply to write` on stderr. With `--apply` the output is the result line.
+Every **Write** command (`pr create`, `pr edit`, `pr comment` including `edit` and `delete`, `pr thread` and `pr task` reopen|resolve, `pr reviewer` add|remove, `pr reaction` add|remove, `pr approve`, `pr unapprove`, `pr needs-work`, `pr merge`, `pr decline`, `api post|put|delete`) is a dry run until `--apply`. It runs the reads it needs (version, comment, reviewers), sends no POST, PUT or DELETE and prints one line on stdout, exit 0: `would approve #9 (add --apply)`, `would comment on #9: 42 chars (add --apply)`, `would merge #9 into main (add --apply)`. A write with several steps prints one combined line (`would reopen #10, reply to #11 on #9: 1 char, resolve #10 again`). Under `--json` it is `{"dryRun":true,"would":"..."}`, with `dry run: add --apply to write` on stderr. With `--apply` the output is the result line.
 
 The flow:
 1. Run the command without `--apply`. This is always safe, so run it freely.
@@ -93,6 +93,7 @@ The flow:
 | `bbs pr thread reopen\|resolve [R] ID ROOT_COMMENT_ID [--apply]` | Reopens or resolves a thread by its root comment |
 | `bbs pr task reopen\|resolve [R] ID TASK_ID [--apply]` | Resolves or reopens a task (a comment marked `TASK` in `pr comments`) |
 | `bbs pr reviewer add [R] ID [USER]... [--from-pr N] [--apply]` / `pr reviewer remove [R] ID USER... [--apply]` | Adds or removes reviewers |
+| `bbs pr reaction add\|remove [R] ID COMMENT_ID EMOTICON [--apply]` | Reacts to a comment (`thumbsup`, `heart`, `+1`) or removes your reaction |
 | `bbs pr edit [R] ID [--title T] [--description D \| --description-file PATH\|-] [--to BRANCH] [--draft \| --ready] [--apply]` | Changes title, description, target branch or draft state; there is no `pr update` |
 | `bbs pr create [R] --from BRANCH --title T [--to BRANCH] [--description D \| --description-file PATH\|-] [--reviewer USER]... [--reviewers-from N] [--draft] [--apply]` | Creates a PR (`created #N URL`) |
 | `bbs pr approve\|unapprove\|needs-work [R] ID... [--apply]` / `pr merge [R] ID... [--strategy ID] [--message M] [--bypass-queue] [--apply]` / `pr decline [R] ID... [--apply]` | Set your review status, merge or decline; take several PR ids. Check the `merge:` line of `pr view` before merging; a merge queue prints `queued #N (merge queue)`, not `merged` |

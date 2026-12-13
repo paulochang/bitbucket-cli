@@ -385,7 +385,7 @@ func TestContractRepoFlagHint(t *testing.T) {
 }
 
 // dryServer answers the reads every write leaf needs with plausible JSON and counts
-// every request that is not a GET. Comment 10 is an open thread root, 11 a resolved
+// every request that is not a GET. Every comment carries a thumbsup from the token's user (pr reaction). Comment 10 is an open thread root, 11 a resolved
 // root, 12 an open task, 13 a resolved task; PR 9 is open, by al, reviewed by bob.
 func newDryServer(t *testing.T) *countServer {
 	t.Helper()
@@ -397,7 +397,8 @@ func newDryServer(t *testing.T) *countServer {
 			sev = "BLOCKER"
 		}
 		return `{"id":` + strconv.Itoa(id) + `,"version":1,"text":"t","severity":"` + sev + `","state":"` + state + `","threadResolved":` +
-			strconv.FormatBool(resolved) + `,"permittedOperations":{"editable":true,"deletable":true}}`
+			strconv.FormatBool(resolved) + `,"permittedOperations":{"editable":true,"deletable":true},` +
+			`"properties":{"reactions":[{"emoticon":{"shortcut":"thumbsup"},"users":[{"name":"alice.example"}]}]}}`
 	}
 	cm := map[string]string{
 		"10": comment(10, false, false, "OPEN"), "11": comment(11, true, false, "OPEN"),
@@ -471,6 +472,8 @@ var dryArgs = map[string][]string{
 	"pr thread reopen":   {"P/r", "9", "11"},
 	"pr task resolve":    {"P/r", "9", "12"},
 	"pr task reopen":     {"P/r", "9", "13"},
+	"pr reaction add":    {"P/r", "9", "10", "heart"},
+	"pr reaction remove": {"P/r", "9", "10", "thumbsup"},
 	"pr reviewer add":    {"P/r", "9", "alice"},
 	"pr reviewer remove": {"P/r", "9", "bob"},
 	"pr approve":         {"P/r", "9"},

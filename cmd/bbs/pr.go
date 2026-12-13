@@ -34,6 +34,8 @@ pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID [--apply]   reopen or re
 pr task reopen|resolve [PROJ/repo] ID TASK_ID [--apply]   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id"; "#id already open|resolved" is a nothing-to-do; refuses a comment that is not a task (use pr thread)   (write)
 pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID] [--apply]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users, with a warning); prints "added USER"; "USER already a reviewer" / "USER is the author" are nothing-to-do; one failing user doesn't stop the rest (exit 1 at the end)   (write)
 pr reviewer remove [PROJ/repo] ID USER... [--apply]   prints "removed USER"; "USER not a reviewer" is a nothing-to-do; the user stays a participant   (write)
+pr reaction add [PROJ/repo] ID COMMENT_ID EMOTICON [--apply]   react to a comment (thumbsup, heart, tada, +1...); prints "reacted E on #C"; "you already reacted" is a nothing-to-do; a bad shortcut suggests close ones   (write)
+pr reaction remove [PROJ/repo] ID COMMENT_ID EMOTICON [--apply]   remove your reaction; prints "removed E from #C"; "you have no E reaction" is a nothing-to-do   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID... [--apply]   one or more PR ids (a first word with "/" is the repo); one failing id does not stop the rest (exit 1 at the end)   (write)
 pr merge [PROJ/repo] ID... [--strategy ID] [--message M] [--bypass-queue] [--apply]   a PR already MERGED is a nothing-to-do; a queued one prints "queued #N (merge queue)"; --bypass-queue skips the queue, needs repo admin; --strategy and --message can't be empty   (write)
 pr decline [PROJ/repo] ID... [--apply]   a PR already DECLINED is a nothing-to-do   (write)`, run: prMain})
@@ -63,6 +65,12 @@ func prMain(args []string) error {
 			return dispatch("pr reviewer", subs{
 				"add":    func(a []string) error { return prReviewerSet(a, true) },
 				"remove": func(a []string) error { return prReviewerSet(a, false) },
+			}, a)
+		},
+		"reaction": func(a []string) error {
+			return dispatch("pr reaction", subs{
+				"add":    func(a []string) error { return prReactionSet(a, true) },
+				"remove": func(a []string) error { return prReactionSet(a, false) },
 			}, a)
 		},
 		"approve":    func(a []string) error { return prReview("approve", "APPROVED", "approved", a) },
@@ -2462,4 +2470,127 @@ func prDecline(args []string) error {
 		}
 		return prDone(c, "declined #"+id, out)
 	})
+}
+
+var prEmoticonRe = regexp.MustCompile(`^[a-z0-9_+-]+$`)
+
+// prReactionSet is pr reaction add|remove: it reads the comment (properties.reactions[]),
+// then PUTs or DELETEs the reaction on the comment-likes endpoint. The server is idempotent
+// either way (observed on the playground), so the read only buys the nothing-to-do message.
+func prReactionSet(args []string, add bool) error {
+	group := "pr reaction remove"
+	if add {
+		group = "pr reaction add"
+	}
+	fs, c := newFlags(group)
+	applyFlag(fs, c)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	proj, slug, rest, err := repoArgN(pos, 3)
+	if err != nil {
+		return err
+	}
+	id, err := prID(rest[0], "PR ID")
+	if err != nil {
+		return err
+	}
+	cid, err := prID(rest[1], "comment ID")
+	if err != nil {
+		return err
+	}
+	emo := rest[2]
+	if !prEmoticonRe.MatchString(emo) {
+		return usageError("EMOTICON is a shortcut such as thumbsup, heart or +1 (lower case letters, digits, _ + -)")
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	base := repo{proj, slug}.base() + "/pull-requests/" + id
+	var cm map[string]any
+	if err := cl.Get(base+"/comments/"+cid, nil, &cm); err != nil {
+		return err
+	}
+	me, err := cl.Username()
+	if err != nil {
+		return err
+	}
+	has := false
+	for _, r := range prReactions(cm) {
+		if r.name == emo {
+			for _, u := range r.users {
+				has = has || strings.EqualFold(u, me)
+			}
+		}
+	}
+	switch {
+	case add && has:
+		return prNoop(c, "you already reacted "+emo+" on #"+cid, cm)
+	case !add && !has:
+		return prNoop(c, "you have no "+emo+" reaction on #"+cid, cm)
+	}
+	if !c.apply {
+		if add {
+			return c.would("react " + emo + " on #" + cid)
+		}
+		return c.would("remove " + emo + " from #" + cid)
+	}
+	path := strings.Replace(base, client.API, "/rest/comment-likes/latest", 1) + "/comments/" + cid + "/reactions/" + emo
+	if !add {
+		if err := cl.Delete(path, nil, nil); err != nil {
+			return err
+		}
+		return prDone(c, "removed "+emo+" from #"+cid, nil)
+	}
+	var out map[string]any
+	if err := cl.Put(path, nil, &out); err != nil {
+		return prDiagnoseEmoticon(cl, emo, err)
+	}
+	return prDone(c, "reacted "+emo+" on #"+cid, out)
+}
+
+// prDiagnoseEmoticon turns the 400 of an unknown shortcut (the proxy strips the message)
+// into "unknown emoticon x; try a, b, c" from the server's emoticon search.
+func prDiagnoseEmoticon(cl *client.Client, emo string, err error) error {
+	var ae *client.Error
+	if !errors.As(err, &ae) || ae.Status != 400 {
+		return err
+	}
+	msg := "unknown emoticon " + emo
+	if data, serr := cl.Raw("GET", "/rest/emoticons/latest/search", url.Values{"query": {emo}}, nil); serr == nil {
+		if names := prEmoticonNames(data); len(names) > 0 {
+			msg += "; try " + strings.Join(names[:min(3, len(names))], ", ")
+		}
+	}
+	return prWrapErr(msg, err)
+}
+
+// prEmoticonNames reads the shortcuts of the emoticon search answer. Its shape was not
+// seen live, so a bare array and {"values":[...]} are both accepted, and an item may be
+// a string, {"shortcut"} or {"emoticon":{"shortcut"}}.
+func prEmoticonNames(data []byte) []string {
+	var v any
+	if json.Unmarshal(data, &v) != nil {
+		return nil
+	}
+	items, _ := v.([]any)
+	if m, ok := v.(map[string]any); ok {
+		items, _ = m["values"].([]any)
+	}
+	var out []string
+	for _, it := range items {
+		switch x := it.(type) {
+		case string:
+			out = append(out, x)
+		case map[string]any:
+			if n := str(x, "shortcut"); n != "" {
+				out = append(out, n)
+			} else if n := str(x, "emoticon", "shortcut"); n != "" {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }
