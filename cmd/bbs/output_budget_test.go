@@ -57,7 +57,7 @@ var helpBudget = map[string]int{
 	"pr diff":            420,   // 360
 	"pr edit":            810,   // 700
 	"pr list":            740,   // 640
-	"pr merge":           410,   // 351
+	"pr merge":           630,   // 542
 	"pr needs-work":      340,   // 291
 	"pr reviewer":        610,   // 529
 	"pr reviewer add":    610,   // 526

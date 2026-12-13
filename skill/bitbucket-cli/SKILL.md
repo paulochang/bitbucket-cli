@@ -95,7 +95,7 @@ The flow:
 | `bbs pr reviewer add [R] ID [USER]... [--from-pr N] [--apply]` / `pr reviewer remove [R] ID USER... [--apply]` | Adds or removes reviewers |
 | `bbs pr edit [R] ID [--title T] [--description D \| --description-file PATH\|-] [--to BRANCH] [--draft \| --ready] [--apply]` | Changes title, description, target branch or draft state; there is no `pr update` |
 | `bbs pr create [R] --from BRANCH --title T [--to BRANCH] [--description D \| --description-file PATH\|-] [--reviewer USER]... [--reviewers-from N] [--draft] [--apply]` | Creates a PR (`created #N URL`) |
-| `bbs pr approve\|unapprove\|needs-work [R] ID... [--apply]` / `pr merge [R] ID... [--strategy ID] [--message M] [--apply]` / `pr decline [R] ID... [--apply]` | Set your review status, merge or decline; take several PR ids. Check the `merge:` line of `pr view` before merging |
+| `bbs pr approve\|unapprove\|needs-work [R] ID... [--apply]` / `pr merge [R] ID... [--strategy ID] [--message M] [--bypass-queue] [--apply]` / `pr decline [R] ID... [--apply]` | Set your review status, merge or decline; take several PR ids. Check the `merge:` line of `pr view` before merging; a merge queue prints `queued #N (merge queue)`, not `merged` |
 | `bbs api post\|put\|delete PATH [--body JSON \| --body-file PATH\|-] [--apply]` | Same PATH rule as `api get`; prefer a real command where one exists |
 
 Other forms:

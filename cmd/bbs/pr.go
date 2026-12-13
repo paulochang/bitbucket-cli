@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/paulochang/bitbucket-cli/internal/client"
@@ -34,7 +35,7 @@ pr task reopen|resolve [PROJ/repo] ID TASK_ID [--apply]   reopen or resolve a ta
 pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID] [--apply]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users, with a warning); prints "added USER"; "USER already a reviewer" / "USER is the author" are nothing-to-do; one failing user doesn't stop the rest (exit 1 at the end)   (write)
 pr reviewer remove [PROJ/repo] ID USER... [--apply]   prints "removed USER"; "USER not a reviewer" is a nothing-to-do; the user stays a participant   (write)
 pr approve|unapprove|needs-work [PROJ/repo] ID... [--apply]   one or more PR ids (a first word with "/" is the repo); one failing id does not stop the rest (exit 1 at the end)   (write)
-pr merge [PROJ/repo] ID... [--strategy ID] [--message M] [--apply]   a PR already MERGED is a nothing-to-do; --strategy and --message can't be empty   (write)
+pr merge [PROJ/repo] ID... [--strategy ID] [--message M] [--bypass-queue] [--apply]   a PR already MERGED is a nothing-to-do; a queued one prints "queued #N (merge queue)"; --bypass-queue skips the queue, needs repo admin; --strategy and --message can't be empty   (write)
 pr decline [PROJ/repo] ID... [--apply]   a PR already DECLINED is a nothing-to-do   (write)`, run: prMain})
 }
 
@@ -795,6 +796,14 @@ func prThreadIndex(acts []map[string]any) (nested map[string]bool, rootOf map[st
 func prActivityLine(a map[string]any) string {
 	s := "- " + day(prMillis(a, "createdDate")) + " " + str(a, "action") + " " + str(a, "user", "name")
 	switch str(a, "action") {
+	case "MERGE_QUEUE_EJECTED":
+		if r := str(a, "reason"); r != "" {
+			s += ": " + r
+		}
+	case "MERGED":
+		if ms, ok := a["mergeQueueDurationMs"].(float64); ok {
+			s += " (queued " + prQueueDuration(ms) + ")"
+		}
 	case "RESCOPED":
 		var parts []string
 		if n := len(prSlice(prMap(a, "added"), "commits")); n > 0 {
@@ -2309,6 +2318,7 @@ func prMerge(args []string) error {
 	applyFlag(fs, c)
 	strategy := fs.String("strategy", "", "merge strategy ID (e.g. squash, no-ff)")
 	msg := fs.String("message", "", "merge commit message")
+	bypass := fs.Bool("bypass-queue", false, "merge at once, skipping the merge queue (needs repo admin)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -2336,6 +2346,9 @@ func prMerge(args []string) error {
 	if *msg != "" {
 		body["message"] = *msg
 	}
+	if *bypass {
+		body["bypassMergeQueue"] = true
+	}
 	return prEach(ids, func(id string) error {
 		base := repoBase + "/pull-requests/" + id
 		pr, err := prGet(cl, base)
@@ -2353,14 +2366,64 @@ func prMerge(args []string) error {
 			if *strategy != "" {
 				what += " (" + *strategy + ")"
 			}
+			if *bypass {
+				what += ", bypassing the merge queue"
+			}
 			return c.would(what)
 		}
 		var out map[string]any
 		if err := cl.Do("POST", base+"/merge", url.Values{"version": {str(pr, "version")}}, body, &out); err != nil {
-			return err
+			return prDiagnoseMerge(cl, base, id, prRef(pr, "toRef"), *bypass, err)
+		}
+		if q, _ := prMap(out, "properties")["isQueued"].(bool); q && str(out, "state") == "OPEN" {
+			return prDone(c, "queued #"+id+" (merge queue)", out) // the queue merges it later
 		}
 		return prDone(c, "merged #"+id, out)
 	})
+}
+
+// prDiagnoseMerge explains a failed merge POST; the proxy replaces the server's
+// message (observed on the playground), so it asks the server why. A message-less
+// 401/403 on --bypass-queue with a working token is the missing repo admin right; a
+// 409 is read through GET .../merge: a conflict (with the target or with a PR ahead in
+// the merge queue) or the vetoes' summaryMessage (a bypass does not skip required
+// builds). Any other error comes back unchanged.
+func prDiagnoseMerge(cl *client.Client, base, id, target string, bypass bool, err error) error {
+	var ae *client.Error
+	if !errors.As(err, &ae) {
+		return err
+	}
+	switch {
+	case (ae.Status == 401 || ae.Status == 403) && bypass && ae.User != "" && len(ae.Messages) == 0:
+		return prWrapErr("forbidden: bypassing the merge queue needs repo admin", err)
+	case ae.Status == 409 && len(ae.Messages) == 0:
+		var m map[string]any
+		if cl.Get(base+"/merge", nil, &m) != nil {
+			return err
+		}
+		var msgs []string
+		for _, v := range prSlice(m, "vetoes") {
+			if t := str(v, "summaryMessage"); t != "" {
+				msgs = append(msgs, t)
+			}
+		}
+		switch {
+		case m["conflicted"] == true:
+			return prWrapErr("#"+id+" conflicts with "+target+" or with a PR ahead of it in the merge queue", err)
+		case len(msgs) > 0:
+			return prWrapErr("can't merge #"+id+": "+strings.Join(msgs, "; "), err)
+		}
+	}
+	return err
+}
+
+// prQueueDuration renders mergeQueueDurationMs: "150ms", "32s", "2m10s".
+func prQueueDuration(ms float64) string {
+	d := time.Duration(ms * float64(time.Millisecond))
+	if d < time.Second {
+		return strconv.Itoa(int(ms)) + "ms"
+	}
+	return d.Round(time.Second).String()
 }
 
 func prDecline(args []string) error {
