@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-go build ./... && go vet ./... && go vet -tags live ./...   # vet the live suite too; it has its own build tag
+go build ./... && go vet ./... && go vet -tags live ./... && go vet -tags playground ./...   # vet both opt-in suites too; each has its own build tag
 gofmt -l .                                                  # must print nothing
 go test ./...                                               # unit tests, httptest fakes, no network
 go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
@@ -18,6 +18,18 @@ go install ./cmd/bbs                                        # reinstall ~/go/bin
 BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
 ```
 
+Playground write suite (`cmd/bbs/playground_test.go`, build tag `playground`): the only test code that writes to a server, and only to `~alice.example/bbs-playground` (`BBS_PLAYGROUND_REPO` may name another personal `~USER/repo`). It needs your go: it pushes branches, opens, edits, merges and declines PRs and cleans up after itself.
+
+```bash
+# everyday write token only (1Password Environment); the admin steps are skipped
+BBS_PLAYGROUND=1 op run --environment "$OP_ENV_BITBUCKET" -- go test -tags playground -count=1 -run Playground ./cmd/bbs/
+# plus the admin steps (build required, repo default-tasks, pr merge --bypass-queue); FILE holds only
+#   BBS_PLAYGROUND_ADMIN_TOKEN=op://Vault/item/credential
+BBS_PLAYGROUND=1 op run --environment "$OP_ENV_BITBUCKET" -- op run --env-file=FILE -- go test -tags playground -count=1 -run Playground ./cmd/bbs/
+```
+
+The admin token is a personal token that also reaches other repos, so the suite uses it as `BITBUCKET_TOKEN` for the admin calls only. The guard in `liveguard_test.go` (`playgroundRefused`, `playgroundGitRefused`, tested by `TestPlaygroundGuardRefusesOtherRepos` and `TestPlaygroundGitGuard` in the normal suite) refuses any bbs or git call that names another repo before it runs. Pass the suite only values without a slash (branches, files, texts): the guard cannot tell them from a `PROJ/repo`. Never run the suite against anything but the playground, and never add reviewers or other users in it.
+
 The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
 To try a command against the server, `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and `BITBUCKET_TOKEN` (HTTP access token) must be in the environment, provided however the machine provides secrets. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
@@ -25,7 +37,7 @@ To try a command against the server, `BITBUCKET_URL` (e.g. `https://bitbucket.ex
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it. Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest only.
+- **Treat the live server as production.** Only run read commands against it, except the playground suite above, which writes only to the playground repo. Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest only, and by the playground suite.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index
