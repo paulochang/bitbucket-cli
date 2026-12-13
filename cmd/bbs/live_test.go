@@ -268,8 +268,8 @@ func TestLiveServerInfoAndMe(t *testing.T) {
 		if !strings.HasSuffix(m["url"], "/git") {
 			t.Errorf("url %q should end with /git", m["url"])
 		}
-		if !strings.HasPrefix(m["version"], "8.") {
-			t.Errorf("version %q should start with 8.", m["version"])
+		if !regexp.MustCompile(`^\d+(\.\d+)+`).MatchString(m["version"]) {
+			t.Errorf("version %q should be dotted numeric (e.g. 10.2.9)", m["version"])
 		}
 		if _, err := os.Stat(filepath.Join(filepath.Dir(liveCfg), "cache.json")); err != nil {
 			t.Errorf("context-path cache not written to BITBUCKET_CONFIG dir: %v", err)

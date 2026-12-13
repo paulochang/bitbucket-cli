@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-`bbs` is a token-efficient CLI, built mainly for AI agents, for a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git). Go 1.27, standard library only: don't add dependencies. Design decisions and observed server behaviour are recorded in `docs/ADR.md`; read it before changing how a command talks to the server.
+`bbs` is a token-efficient CLI, built mainly for AI agents, for a self-hosted Bitbucket Data Center 10.2.9 (https://bitbucket.example.com/git). Go 1.27, standard library only: don't add dependencies. Design decisions and observed server behaviour are recorded in `docs/ADR.md`; read it before changing how a command talks to the server.
 
 ## Commands
 
@@ -63,9 +63,9 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 
 Details are in the ADR PATTERNS section.
 
-- **Commit diffs:** commit changes and diffs need `since=<first parent>`, or they come back empty.
+- **Commit diffs:** commit changes and diffs need `since=<first parent>`, or a merge commit comes back empty (a single-parent commit does not need it as of 10.2.9, but the code always sends it).
 - **Compare:** the compare API's `from`/`to` are inverted; `compare` swaps them so the CLI keeps git's meaning. The API returns JSON only, so `compare --diff` is rendered client-side in `commit.go`.
-- **PR comments:** inline anchors come from each activity's `commentAnchor`, not from the comment object. All activity pages are fetched, because threads span pages.
+- **PR comments:** inline anchors come from each activity's `commentAnchor` (as of 10.2.9 the comment object also carries an equal `anchor`, which the code does not read). All activity pages are fetched, because threads span pages.
 
 ## Output contract
 

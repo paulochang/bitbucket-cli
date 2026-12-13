@@ -1,9 +1,9 @@
 ---
 name: bitbucket-cli
-description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucket Data Center 8.19.29 (https://bitbucket.example.com/git). Use for Bitbucket, bitbucket.example.com, pull requests/PRs, code review on Bitbucket, reading files or searching code in a remote repo, branches, tags, commits, compare, build status, or any `PROJ/repo` reference (e.g. ZETA/zeta-marketplace, ACME/acme-site). Also for PR writes the user explicitly asks for: commenting, replying, editing or deleting a comment, retitling or retargeting a PR (`pr edit`), resolving or reopening threads and tasks, adding or removing reviewers, approving, merging. NOT GitHub (no gh), and NOT the Homebrew `bb` binary at /opt/homebrew/bin/bb, which is a different tool.
+description: Use the `bbs` CLI (Go, ~/go/bin/bbs) to read a self-hosted Bitbucket Data Center 10.2.9 (https://bitbucket.example.com/git). Use for Bitbucket, bitbucket.example.com, pull requests/PRs, code review on Bitbucket, reading files or searching code in a remote repo, branches, tags, commits, compare, build status, or any `PROJ/repo` reference (e.g. ZETA/zeta-marketplace, ACME/acme-site). Also for PR writes the user explicitly asks for: commenting, replying, editing or deleting a comment, retitling or retargeting a PR (`pr edit`), resolving or reopening threads and tasks, adding or removing reviewers, approving, merging. NOT GitHub (no gh), and NOT the Homebrew `bb` binary at /opt/homebrew/bin/bb, which is a different tool.
 ---
 
-# bbs CLI (Bitbucket Data Center 8.19.29, REST 1.0)
+# bbs CLI (Bitbucket Data Center 10.2.9, REST 1.0)
 
 Source: `/path/to/bitbucket-cli`. Reinstall after code changes with `go install ./cmd/bbs` (installs to `~/go/bin`, which is on PATH). This skill file lives in the repo at `skill/bitbucket-cli/` and `~/.claude/skills/bitbucket-cli` is a symlink to it, so edit it there and commit.
 Tests, from the repo root: `go test ./...` (unit, `httptest`, no network). Live read-only suite, with `BITBUCKET_URL` and `BITBUCKET_TOKEN` set (see Configuration): `BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/` (about 15s; it refuses write subcommands, so it leaves nothing on the server). If its fixtures change, override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
