@@ -522,6 +522,11 @@ func parseRemote(raw string) (proj, slug string, ok bool) {
 // text is returned as given. Giving both, or neither when required, or an
 // empty body from a file are usage errors; a read failure is a plain error.
 func readBody(inline, file, inlineName, fileName, need string) (string, error) {
+	return readBodyOpt(inline, file, inlineName, fileName, need, false)
+}
+
+// readBodyOpt is readBody; allowEmpty lets an empty file or stdin be the empty text.
+func readBodyOpt(inline, file, inlineName, fileName, need string, allowEmpty bool) (string, error) {
 	switch {
 	case inline != "" && file != "":
 		return "", usageError(inlineName + " and " + fileName + " are mutually exclusive")
@@ -547,7 +552,7 @@ func readBody(inline, file, inlineName, fileName, need string) (string, error) {
 	if strings.HasSuffix(s, "\n") {
 		s = strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")
 	}
-	if s == "" {
+	if s == "" && !allowEmpty {
 		return "", usageError(fileName + " " + file + " is empty")
 	}
 	return s, nil

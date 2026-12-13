@@ -39,6 +39,7 @@
 - Long forms: `--numbers`, `--recursive` and `--long` next to `-n`, `-r` and `-l`.
 - Breaking: status lines go to stderr in every mode, and stdout carries records only. The more-hint `(more: --start N)` moved from stdout to stderr, and `nothing to do: ...` and `warning: ...` are stderr lines (exit 0). Scripts that read the hint from stdout must read stderr.
 - Breaking: an empty list prints nothing on stdout (no header line) and `no results` on stderr, exit 0 (`no results: PART` when only one part of the output is empty); `--json` and `--raw` still print `[]`.
+- `pr edit --description ""` (or an empty `--description-file`) clears the description; a flag left out keeps it.
 - `pr edit`, merge and decline report `nothing to do: ...` on stderr when there is nothing to change (an unchanged PR, an already merged or declined PR).
 - `pr comment edit --reopen`: when the final resolve fails, the error says the edit landed and gives the `pr thread resolve` command.
 - The usage log (`<config dir>/bbs.log`, failed runs only; `BBS_LOG=off` disables it, `BBS_LOG=all` logs successes too) is disclosed in the root help, the skill and the ADR: it keeps args (`--body`, `--description`, `--title` and `--message` values redacted), error text (which can carry values) and the working directory. Lines are capped at about 4 KB.

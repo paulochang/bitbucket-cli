@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -223,5 +225,72 @@ func TestPrEditJSONRaw(t *testing.T) {
 	})
 	if !strings.Contains(out, `"links"`) || !strings.Contains(out, `"extra"`) {
 		t.Fatalf("%q", out)
+	}
+}
+
+// An explicit empty --description clears it (observed on 10.2.9: PUT description "" removes
+// it; an omitted description is kept).
+func TestPrEditClearDescription(t *testing.T) {
+	reqs, done := editServer(t, editPR)
+	defer done()
+	if err := prEdit([]string{"P/r", "9", "--description", "", "--apply"}); err != nil {
+		t.Fatal(err)
+	}
+	b := editPut(t, reqs)
+	if d, ok := b["description"]; !ok || d != "" || b["title"] != "Old" {
+		t.Fatal(b)
+	}
+}
+
+func TestPrEditClearDescriptionFile(t *testing.T) {
+	reqs, done := editServer(t, editPR)
+	defer done()
+	f := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prEdit([]string{"P/r", "9", "--description-file", f, "--apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if b := editPut(t, reqs); b["description"] != "" {
+		t.Fatal(b)
+	}
+}
+
+func TestPrEditClearDescriptionDryRun(t *testing.T) {
+	reqs, done := editServer(t, editPR)
+	defer done()
+	out := capture(func() {
+		if err := prEdit([]string{"P/r", "9", "--description", ""}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if out != "would edit #9: description (add --apply)\n" || find(*reqs, "PUT", prPath+"/9") != nil {
+		t.Fatalf("%q %v", out, *reqs)
+	}
+}
+
+func TestPrEditClearDescriptionAlreadyEmpty(t *testing.T) {
+	for _, pr := range []string{`{"id":9,"version":4,"title":"Old","reviewers":[],"toRef":{"id":"refs/heads/main"}}`,
+		`{"id":9,"version":4,"title":"Old","description":"","reviewers":[],"toRef":{"id":"refs/heads/main"}}`} {
+		reqs, done := editServer(t, pr)
+		out, errOut := captureBoth(func() {
+			if err := prEdit([]string{"P/r", "9", "--description", "", "--apply"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		done()
+		if out != "" || errOut != "nothing to do: #9 unchanged\n" || find(*reqs, "PUT", prPath+"/9") != nil {
+			t.Fatalf("%q %q %v", out, errOut, *reqs)
+		}
+	}
+}
+
+func TestPrEditClearDescriptionBothFlags(t *testing.T) {
+	reqs, done := editServer(t, editPR)
+	defer done()
+	err := prEdit([]string{"P/r", "9", "--description", "", "--description-file", "f"})
+	if !errors.As(err, new(usageError)) || len(*reqs) != 0 {
+		t.Fatalf("%v %v", err, *reqs)
 	}
 }

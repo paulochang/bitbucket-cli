@@ -25,7 +25,7 @@ pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a));
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line[-END]] [TASK OPEN|RESOLVED] [emoticon N, ...]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
 pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft] [--apply]   (write)
-pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready] [--apply]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)"; "#N unchanged" is a nothing-to-do (stderr); reviewers: use pr reviewer   (write)
+pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready] [--apply]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; --description "" (or an empty file) clears the description; prints "edited #N (version V)"; "#N unchanged" is a nothing-to-do (stderr); reviewers: use pr reviewer   (write)
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N|START-END [--line-type ADDED|REMOVED|CONTEXT] [--start-line-type T]] [--reply ID [--reopen]] [--task] [--apply]   START-END comments a range (--line-type is the last line's; --start-line-type only when the first is on the other side); --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date [location] version [root] thread-resolved [resolver resolved] editable [severity state task-resolver] [reactions]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen] [--apply]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
@@ -1106,11 +1106,24 @@ func prEdit(args []string) error {
 	if *draft && *ready {
 		return usageError("--draft and --ready are mutually exclusive")
 	}
-	description, err := readBody(*desc, *descFile, "--description", "--description-file", "")
-	if err != nil {
-		return err
+	// A description given empty (the flag, or an empty file) clears it: the server
+	// removes it for description "" and keeps it when the field is omitted (10.2.9).
+	var descSet, descFileSet bool
+	fs.Visit(func(f *flag.Flag) {
+		descSet = descSet || f.Name == "description"
+		descFileSet = descFileSet || f.Name == "description-file"
+	})
+	if descSet && descFileSet {
+		return usageError("--description and --description-file are mutually exclusive")
 	}
-	if !titleSet && description == "" && *to == "" && !*draft && !*ready {
+	description := *desc
+	if descFileSet {
+		if description, err = readBodyOpt("", *descFile, "--description", "--description-file", "", true); err != nil {
+			return err
+		}
+	}
+	descGiven := descSet || descFileSet
+	if !titleSet && !descGiven && *to == "" && !*draft && !*ready {
 		return usageError("pr edit needs --title, --description, --description-file, --to, --draft or --ready")
 	}
 	cl, err := c.client()
@@ -1141,7 +1154,7 @@ func prEdit(args []string) error {
 		body["title"] = *title
 		fields = append(fields, "title")
 	}
-	if description != "" && description != str2(pr, "description") {
+	if descGiven && description != str2(pr, "description") {
 		body["description"] = description
 		fields = append(fields, "description")
 	}
