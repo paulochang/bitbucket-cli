@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- Version 0.2.0 targets the Bitbucket Data Center 10.2 REST API.
+
 ## 0.1.0 (2026-12-13)
 
 - Breaking: every write is a dry run until `--apply` (all `(write)` commands: `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` and `api post|put|delete`). Without it the command does the reads it needs, sends no POST, PUT or DELETE, prints one `would ... (add --apply)` line on stdout and exits 0. Scripts that write must add `--apply`.
