@@ -48,6 +48,28 @@ func TestPrMergeQueued(t *testing.T) {
 	}
 }
 
+// Prevents: "merged #N" for a 200 that left the PR OPEN without isQueued, or with no state.
+func TestPrMergeNotMerged(t *testing.T) {
+	for name, body := range map[string]string{
+		"open":      `{"id":9,"state":"OPEN"}`,
+		"open json": `{"id":9,"state":"OPEN","properties":{"isQueued":false}}`,
+		"no state":  `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, done := prSeqServer(t, mqRoutes(seqResp{200, body}, ""))
+			defer done()
+			out, _, err := runBoth("pr", "merge", "P/r", "9", "--apply")
+			want := "#9 is not merged: the server answered OPEN"
+			if name == "no state" {
+				want = "#9 is not merged: the server answered no state"
+			}
+			if err == nil || err.Error() != want || strings.Contains(out, "merged #9") {
+				t.Fatalf("out %q err %v", out, err)
+			}
+		})
+	}
+}
+
 func TestPrMergeBypassQueue(t *testing.T) {
 	t.Run("body and dry run", func(t *testing.T) {
 		reqs, done := prSeqServer(t, mqRoutes(seqResp{200, mqMerged}, ""))

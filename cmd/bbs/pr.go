@@ -2442,6 +2442,12 @@ func prMerge(args []string) error {
 		if q, _ := prMap(out, "properties")["isQueued"].(bool); q && str(out, "state") == "OPEN" {
 			return prDone(c, "queued #"+id+" (merge queue)", out) // the queue merges it later
 		}
+		if st := str(out, "state"); st != "MERGED" {
+			if st == "" {
+				st = "no state"
+			}
+			return fmt.Errorf("#%s is not merged: the server answered %s", id, st)
+		}
 		return prDone(c, "merged #"+id, out)
 	})
 }
