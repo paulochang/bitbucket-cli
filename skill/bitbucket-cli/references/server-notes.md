@@ -10,7 +10,7 @@ Purpose: server behaviour that explains odd results, and what is untested or uns
 - A removed reviewer stays a participant (`participants[]`, role `PARTICIPANT`), so `pr view` no longer lists them as a reviewer but the server remembers them. The PR's author can't be a reviewer.
 - `bbs pr` has no `activities` or `update`: use `pr comments --all`, `pr edit`, and `pr view --raw` for the raw PR JSON.
 - A ```suggestion fence in `--body-file` works as plain markdown; check it with `pr comment view`. There is no `--suggest` flag.
-- `pr view` has no comment/task counts (the single-PR endpoint doesn't return them); use `pr comments`.
+- `pr view` shows comment and task counts, read with `withProperties=true` (the plain single-PR GET has no `properties`); `pr comments` lists the comments and tasks themselves.
 
 ## Known gaps
 

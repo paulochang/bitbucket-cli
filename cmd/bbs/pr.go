@@ -18,7 +18,7 @@ import (
 
 func init() {
 	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH | --from BRANCH] | --role author|reviewer|participant [--state S]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE; --at = target branch, --from = source branch; --role = dashboard across repos (no repo arg; adds REPO column)
-pr view [PROJ/repo] ID                   key: value lines (incl. merge status), then description
+pr view [PROJ/repo] ID                   key: value lines (incl. comments, tasks, merge status), then description
 pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat|--shortstat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context); --shortstat = totals only
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
@@ -293,7 +293,7 @@ func prView(args []string) error {
 		return err
 	}
 	var pr map[string]any
-	if err := cl.Get(base, nil, &pr); err != nil {
+	if err := cl.Get(base, url.Values{"withProperties": {"true"}}, &pr); err != nil {
 		return err
 	}
 	var merge map[string]any
@@ -321,6 +321,17 @@ func prView(args []string) error {
 		"from", prRef(pr, "fromRef"), "head", short(str(pr, "fromRef", "latestCommit")), "to", prRef(pr, "toRef"),
 		"created", day(prMillis(pr, "createdDate")), "updated", day(prMillis(pr, "updatedDate")),
 		"reviewers", strings.Join(revs, ","))
+	if props, ok := pr["properties"].(map[string]any); ok {
+		if _, ok := props["commentCount"]; ok {
+			kv("comments", str(props, "commentCount"))
+		}
+		if _, ok := props["openTaskCount"]; ok {
+			kv("tasks", str(props, "openTaskCount")+" open, "+str(props, "resolvedTaskCount")+" resolved")
+		}
+		if q, _ := props["isQueued"].(bool); q {
+			kv("queued", "yes")
+		}
+	}
 	if merge != nil {
 		s := "ok"
 		if cm, _ := merge["canMerge"].(bool); !cm {

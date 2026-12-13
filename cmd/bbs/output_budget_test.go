@@ -135,7 +135,8 @@ var goldenCases = []struct {
 		prServer(t, map[string]string{
 			"GET " + prPath + "/9": `{"id":9,"version":3,"title":"Ti","state":"OPEN","draft":false,"description":"line1\nline2","createdDate":1781280768647,"updatedDate":1781280768647,` +
 				`"author":{"user":{"name":"me"}},"fromRef":{"displayId":"f","latestCommit":"0123456789abcdef0123456789abcdef01234567"},"toRef":{"displayId":"main"},` +
-				`"reviewers":[{"user":{"name":"x"},"status":"APPROVED"}]}`,
+				`"reviewers":[{"user":{"name":"x"},"status":"APPROVED"}],` +
+				`"properties":{"mergeResult":{"outcome":"CLEAN","current":true},"commentCount":4,"openTaskCount":1,"resolvedTaskCount":2,"isQueued":false}}`,
 			"GET " + prPath + "/9/merge": `{"canMerge":true,"conflicted":false,"vetoes":[]}`,
 		})
 	}},

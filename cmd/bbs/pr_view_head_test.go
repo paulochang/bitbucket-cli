@@ -28,3 +28,46 @@ func TestPrViewHead(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+// withProperties=true adds properties{mergeResult, commentCount, openTaskCount, resolvedTaskCount, isQueued}
+// to the single-PR GET (measured live on 10.2.9; without it `properties` is absent).
+func TestPrViewProperties(t *testing.T) {
+	pr := func(props string) string {
+		return `{"id":9,"title":"Ti","state":"OPEN","fromRef":{"displayId":"f"},"toRef":{"displayId":"main"}` + props + `}`
+	}
+	props := func(queued string) string {
+		return `,"properties":{"mergeResult":{"outcome":"CLEAN","current":true},"commentCount":4,"openTaskCount":1,"resolvedTaskCount":2,"isQueued":` + queued + `}`
+	}
+	merge := `{"canMerge":true,"conflicted":false,"vetoes":[]}`
+	cases := []struct{ name, body, want, not string }{
+		{"counts", pr(props("false")), "reviewers", "queued:"},
+		{"queued", pr(props("true")), "queued: yes\nmerge: ok\n", ""},
+		{"no properties", pr(""), "merge: ok\n", "comments:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, done := prSeqServer(t, map[string][]seqResp{
+				"GET " + prPath + "/9":       {{body: tc.body}},
+				"GET " + prPath + "/9/merge": {{body: merge}},
+			})
+			defer done()
+			out, se, err := runBoth("pr", "view", "P/r", "9")
+			if err != nil || se != "" {
+				t.Fatalf("%q %q %v", out, se, err)
+			}
+			if r := find(*reqs, "GET", prPath+"/9"); r == nil || r.query != "withProperties=true" {
+				t.Fatalf("query: %v", *reqs)
+			}
+			if tc.name == "counts" {
+				if !strings.Contains(out, "to: main\ncomments: 4\ntasks: 1 open, 2 resolved\nmerge: ok\n") {
+					t.Fatalf("%q", out)
+				}
+			} else if !strings.Contains(out, tc.want) {
+				t.Fatalf("%q", out)
+			}
+			if tc.not != "" && strings.Contains(out, tc.not) {
+				t.Fatalf("%q", out)
+			}
+		})
+	}
+}
