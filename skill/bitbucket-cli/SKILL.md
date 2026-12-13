@@ -92,7 +92,7 @@ The flow:
 |---|---|
 | `bbs pr comment [R] ID (--body B \| --body-file PATH\|-) [--file PATH --line N\|S-E [--line-type ADDED\|REMOVED\|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]` | Posts a comment (`commented #ID`); `--file`/`--line` anchor it inline (`S-E` a range); `--reply` answers a comment; `--task` makes it a task |
 | `bbs pr comment edit [R] ID COMMENT_ID (--body B \| --body-file PATH\|-) [--reopen] [--apply]` | Replaces the text of your own comment |
-| `bbs pr comment delete [R] ID COMMENT_ID [--apply]` | Deletes a comment or task (refused when it has replies) |
+| `bbs pr comment delete [R] ID COMMENT_ID [--reopen] [--apply]` | Deletes a comment or task (refused when it has replies; `--reopen` for a resolved thread) |
 | `bbs pr thread reopen\|resolve [R] ID ROOT_COMMENT_ID [--apply]` | Reopens or resolves a thread by its root comment |
 | `bbs pr task reopen\|resolve [R] ID TASK_ID [--apply]` | Resolves or reopens a task (a comment marked `TASK` in `pr comments`) |
 | `bbs pr reviewer add [R] ID [USER]... [--from-pr N] [--apply]` / `pr reviewer remove [R] ID USER... [--apply]` | Adds or removes reviewers |

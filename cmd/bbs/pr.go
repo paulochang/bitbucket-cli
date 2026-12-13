@@ -29,7 +29,7 @@ pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-]
 pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N|START-END [--line-type ADDED|REMOVED|CONTEXT] [--start-line-type T]] [--reply ID [--reopen]] [--task] [--apply]   START-END comments a range (--line-type is the last line's; --start-line-type only when the first is on the other side); --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date [location] version [root] thread-resolved [resolver resolved] editable [severity state task-resolver] [reactions]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
 pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen] [--apply]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
-pr comment delete [PROJ/repo] ID COMMENT_ID [--apply]   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
+pr comment delete [PROJ/repo] ID COMMENT_ID [--reopen] [--apply]   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it; a resolved thread refuses a delete, so --reopen reopens it and resolves it again afterwards (the resolver becomes the token's user)   (write)
 pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID [--apply]   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id"; "#id already open|resolved" is a nothing-to-do; refuses a task and a reply (pass the root id)   (write)
 pr task reopen|resolve [PROJ/repo] ID TASK_ID [--apply]   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id"; "#id already open|resolved" is a nothing-to-do; refuses a comment that is not a task (use pr thread)   (write)
 pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID] [--apply]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users, with a warning); prints "added USER"; "USER already a reviewer" / "USER is the author" are nothing-to-do; one failing user doesn't stop the rest (exit 1 at the end)   (write)
@@ -1792,10 +1792,13 @@ func prCommentEdit(args []string) error {
 // prCommentDelete deletes a comment or task. It reads the comment first: the
 // DELETE needs its current version (0 included), and a comment with replies or
 // one the token may not delete is refused before anything is sent. A resolved
-// thread is not refused here; whatever the server answers is shown.
+// thread is not refused here: the server answers a bare 400 to a delete in one
+// (observed), so a 400 is explained afterwards (prDiagnoseResolved), and
+// --reopen reopens the thread first and resolves it again afterwards.
 func prCommentDelete(args []string) error {
 	fs, c := newFlags("pr comment delete")
 	applyFlag(fs, c)
+	reopen := fs.Bool("reopen", false, "reopen a resolved thread, delete, then resolve it again")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -1826,14 +1829,58 @@ func prCommentDelete(args []string) error {
 	if !ok {
 		return fmt.Errorf("comment #%s has no version in the server's answer; can't delete it safely", cid)
 	}
+	resolved, _ := cm["threadResolved"].(bool)
+	reopening := resolved && *reopen
+	rid := ""
+	if reopening {
+		root, err := prCommentRoot(cl, base, cid)
+		if err != nil {
+			return err
+		}
+		rid = str(root, "id")
+	}
+	// A root without replies takes its thread with it: nothing to resolve again.
+	again := rid != "" && rid != cid
 	if !c.apply {
-		return c.would("delete #" + cid + " on #" + prid)
+		var steps []string
+		if reopening {
+			steps = append(steps, "reopen #"+rid)
+		}
+		steps = append(steps, "delete #"+cid+" on #"+prid)
+		if again {
+			steps = append(steps, "resolve #"+rid+" again")
+		}
+		return c.would(joinSteps(steps))
 	}
-	err = cl.Delete(base+"/comments/"+cid, url.Values{"version": {strconv.FormatFloat(v, 'f', -1, 64)}}, nil)
-	if err = prMapWriteErr(err, cid, "can't delete #"+cid); err != nil {
-		return err
+	deleted := false
+	del := func() error {
+		err := cl.Delete(base+"/comments/"+cid, url.Values{"version": {strconv.FormatFloat(v, 'f', -1, 64)}}, nil)
+		if !*reopen {
+			err = prDiagnoseResolved(cl, base, cid, err, true)
+		}
+		if err = prMapWriteErr(err, cid, "can't delete #"+cid); err != nil {
+			return err
+		}
+		deleted = true
+		return nil
 	}
-	return prDone(c, "deleted #"+cid, nil)
+	switch {
+	case again:
+		err = withThreadOpen(cl, c, base, cid, del, func() string { return "deleted #" + cid })
+	case reopening:
+		if err = prThreadFlip(cl, base, rid, false, nil); err == nil {
+			prStep(c, "reopened #"+rid)
+			err = del()
+		}
+	default:
+		err = del()
+	}
+	if deleted { // gone, even when resolving the thread again failed
+		if derr := prDone(c, "deleted #"+cid, nil); derr != nil {
+			return derr
+		}
+	}
+	return err
 }
 
 // prSetSpec describes one state flip of a comment for prSetState.

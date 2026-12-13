@@ -22,6 +22,7 @@
 - New `repo default-tasks [PROJ/repo | --project P]`: the default PR tasks that matching new PRs get (`ID`, `SOURCE`, `TARGET`, `DESCRIPTION`).
 - New `repo default-tasks add|edit|delete` (repo admin; dry run until `--apply`): `add --description D [--source MATCHER] [--target MATCHER]` (matchers default to `any`), `edit ID` sends the whole task back, `delete ID...` of an unknown id is a nothing-to-do; `--project P` works on a project's tasks (`~USER` is a usage error). No delete-all.
 - New `repo merge-queue [PROJ/repo]`: the repo's merge-queue settings (`ID`, `BRANCH`, `ENABLED`, `MAX`), read only, from an undocumented endpoint.
+- `pr comment delete` explains the message-less 400 the server gives for a delete in a resolved thread (`thread #ROOT is resolved; ...`), and a new `--reopen` reopens the thread, deletes and resolves it again.
 
 ## 0.1.0 (2026-12-13)
 

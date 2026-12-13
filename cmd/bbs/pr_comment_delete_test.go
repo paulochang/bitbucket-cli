@@ -165,3 +165,108 @@ func TestPrCommentDeleteHelp(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+// roReplyDeletable is reply 11 of root 10 as the single-comment GET shows it: deletable, no replies.
+func roReplyDeletable(resolved bool) string {
+	return `{"id":11,"version":1,"threadResolved":` + map[bool]string{true: "true", false: "false"}[resolved] +
+		`,"comments":[],"permittedOperations":{"deletable":true}}`
+}
+
+// The server answers a delete inside a resolved thread with a message-less 400 (observed on the playground).
+func TestPrCommentDeleteResolved(t *testing.T) {
+	html400 := seqResp{400, `<html><body>Bad Request</body></html>`}
+	t.Run("diagnosis", func(t *testing.T) {
+		reqs, done := prSeqServer(t, map[string][]seqResp{
+			"GET " + roBase + "/comments/11":    {{200, roReplyDeletable(true)}},
+			"DELETE " + roBase + "/comments/11": {html400},
+			"GET " + roBase + "/activities":     {{200, cvActivities(roRootWithReply(true))}},
+		})
+		defer done()
+		_, _, err := roRun("pr", "comment", "delete", "P/r", "9", "11", "--apply")
+		want := "thread #10 is resolved; reopen it with bbs pr thread reopen or pass --reopen"
+		if err == nil || err.Error() != want || errors.As(err, new(usageError)) || !errors.As(err, new(*client.Error)) {
+			t.Fatal(err)
+		}
+		if got := roSeq(*reqs); got != "GET /comments/11, DELETE /comments/11, GET /comments/11, GET /activities" {
+			t.Fatal(got)
+		}
+	})
+	t.Run("open thread keeps the original error", func(t *testing.T) {
+		_, done := prSeqServer(t, map[string][]seqResp{
+			"GET " + roBase + "/comments/11":    {{200, roReplyDeletable(false)}},
+			"DELETE " + roBase + "/comments/11": {html400},
+		})
+		defer done()
+		_, _, err := roRun("pr", "comment", "delete", "P/r", "9", "11", "--apply")
+		if err == nil || !strings.Contains(err.Error(), "HTTP 400") || strings.Contains(err.Error(), "resolved") {
+			t.Fatal(err)
+		}
+	})
+	routes := func(del seqResp) map[string][]seqResp {
+		return map[string][]seqResp{
+			"GET " + roBase + "/comments/11":    {{200, roReplyDeletable(true)}},
+			"GET " + roBase + "/comments/10":    {{200, roComment(10, 3, false)}},
+			"GET " + roBase + "/activities":     {{200, cvActivities(roRootWithReply(true))}},
+			"PUT " + roBase + "/comments/10":    {{200, `{"id":10}`}},
+			"DELETE " + roBase + "/comments/11": {del},
+		}
+	}
+	t.Run("reopen sequence", func(t *testing.T) {
+		reqs, done := prSeqServer(t, routes(seqResp{204, ``}))
+		defer done()
+		out, errOut, err := roRun("pr", "comment", "delete", "P/r", "9", "11", "--reopen", "--apply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != "reopened #10\nresolved #10\ndeleted #11\n" || errOut != "" {
+			t.Fatalf("%q / %q", out, errOut)
+		}
+		// the root is looked up once to plan the steps and once by withThreadOpen
+		want := "GET /comments/11, GET /activities, GET /activities, PUT /comments/10, DELETE /comments/11, GET /comments/10, PUT /comments/10"
+		if got := roSeq(*reqs); got != want {
+			t.Fatal(got)
+		}
+		puts := roPuts(*reqs)
+		if b := roBody(t, puts[0]); len(b) != 2 || b["version"] != float64(3) || b["threadResolved"] != false {
+			t.Fatal(puts[0].body)
+		}
+		if b := roBody(t, puts[1]); len(b) != 2 || b["version"] != float64(3) || b["threadResolved"] != true {
+			t.Fatal(puts[1].body)
+		}
+		if del := find(*reqs, "DELETE", roBase+"/comments/11"); del.query != "version=1" {
+			t.Fatal(del.query)
+		}
+	})
+	t.Run("delete fails, the thread is resolved again", func(t *testing.T) {
+		reqs, done := prSeqServer(t, routes(seqResp{500, `{"errors":[{"message":"boom"}]}`}))
+		defer done()
+		out, _, err := roRun("pr", "comment", "delete", "P/r", "9", "11", "--reopen", "--apply")
+		if err == nil || !strings.Contains(err.Error(), "boom") || strings.Contains(out, "deleted") {
+			t.Fatal(out, err)
+		}
+		if n := len(roPuts(*reqs)); n != 2 {
+			t.Fatalf("%d PUTs", n)
+		}
+	})
+	t.Run("open thread sends only the delete", func(t *testing.T) {
+		r := routes(seqResp{204, ``})
+		r["GET "+roBase+"/comments/11"] = []seqResp{{200, roReplyDeletable(false)}}
+		reqs, done := prSeqServer(t, r)
+		defer done()
+		out, _, err := roRun("pr", "comment", "delete", "P/r", "9", "11", "--reopen", "--apply")
+		if err != nil || out != "deleted #11\n" || len(roPuts(*reqs)) != 0 {
+			t.Fatal(out, err, roSeq(*reqs))
+		}
+	})
+	t.Run("dry run is one line", func(t *testing.T) {
+		reqs, done := prSeqServer(t, routes(seqResp{204, ``}))
+		defer done()
+		out, _, err := roRun("pr", "comment", "delete", "P/r", "9", "11", "--reopen")
+		if err != nil || out != "would reopen #10, delete #11 on #9, resolve #10 again (add --apply)\n" {
+			t.Fatalf("%q %v", out, err)
+		}
+		if len(roPuts(*reqs)) != 0 || find(*reqs, "DELETE", roBase+"/comments/11") != nil {
+			t.Fatal(roSeq(*reqs))
+		}
+	})
+}
