@@ -164,6 +164,11 @@ func prTitle(m map[string]any) string {
 	if d, _ := m["draft"].(bool); d {
 		t = "[draft] " + t
 	}
+	if props, ok := m["properties"].(map[string]any); ok {
+		if q, _ := props["isQueued"].(bool); q {
+			t = "[queued] " + t
+		}
+	}
 	return t
 }
 

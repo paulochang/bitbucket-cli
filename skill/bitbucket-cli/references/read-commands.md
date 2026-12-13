@@ -29,6 +29,8 @@ Reviewing a PR:
 5. `file cat --at <from-branch> --lines A:B` for surrounding context
 
 
+`pr list` marks a PR waiting in the merge queue with a `[queued] ` title prefix (before `[draft] `), from `properties.isQueued`, which the list returns by default (no extra request).
+
 Finding a PR by its source branch: `pr list [R] --from BRANCH --state ALL` (`--at` is the target branch; the two can't be combined). Add `--limit 0` if the branch may have more than 25 PRs.
 
 Exploring an unknown repo: `repo view` → `file ls` → `file find` → `search` → `file cat --lines`.

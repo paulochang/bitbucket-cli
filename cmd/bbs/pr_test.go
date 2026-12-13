@@ -76,7 +76,11 @@ func TestPrListRepoAndDashboard(t *testing.T) {
 	item := `{"id":7,"title":"T","state":"OPEN","draft":true,"updatedDate":1781280768647,"author":{"user":{"name":"al"}},
 	"fromRef":{"displayId":"f"},"toRef":{"displayId":"main","repository":{"slug":"r","project":{"key":"P"}}},
 	"reviewers":[{"user":{"name":"a"},"status":"APPROVED"},{"user":{"name":"b"},"status":"NEEDS_WORK"},{"user":{"name":"c"},"status":"UNAPPROVED"}]}`
-	page := `{"values":[` + item + `],"isLastPage":true}`
+	// list items carry properties by default (10.2); isQueued marks a PR waiting in the merge queue
+	queued := `{"id":8,"title":"Q","state":"OPEN","draft":false,"properties":{"isQueued":true},"fromRef":{"displayId":"g"},"toRef":{"displayId":"main"}}`
+	both := `{"id":10,"title":"QD","state":"OPEN","draft":true,"properties":{"isQueued":true},"fromRef":{"displayId":"h"},"toRef":{"displayId":"main"}}`
+	notQueued := `{"id":11,"title":"N","state":"OPEN","draft":false,"properties":{"isQueued":false},"fromRef":{"displayId":"i"},"toRef":{"displayId":"main"}}`
+	page := `{"values":[` + queued + `,` + both + `,` + notQueued + `,` + item + `],"isLastPage":true}`
 	reqs, done := prServer(t, map[string]string{"GET " + prPath: page, "GET /rest/api/1.0/dashboard/pull-requests": page})
 	defer done()
 	out := capture(func() {
@@ -86,6 +90,14 @@ func TestPrListRepoAndDashboard(t *testing.T) {
 	})
 	if !strings.Contains(out, "7\tal\tOPEN\tf>main\t1/3ok,1nw\t") || !strings.HasSuffix(out, "\t[draft] T\n") {
 		t.Fatalf("%q", out)
+	}
+	for _, w := range []string{"\t[queued] Q\n", "\t[queued] [draft] QD\n", "\tN\n"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("list lacks %q: %q", w, out)
+		}
+	}
+	if strings.Contains(out, "[queued] N") || strings.Contains(out, "[queued] T") {
+		t.Errorf("queued marker on a PR that is not queued: %q", out)
 	}
 	q := (*reqs)[len(*reqs)-1].query
 	for _, w := range []string{"state=ALL", "username.1=al", "role.1=AUTHOR", "at=refs%2Fheads%2Fmain"} {

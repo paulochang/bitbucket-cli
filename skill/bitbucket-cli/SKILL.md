@@ -53,7 +53,7 @@ Details, limits per command, measured sizes: `references/output-and-config.md`.
 | `bbs me` / `bbs serverinfo` | `me` is the auth check (an expired or revoked token reports `treated as anonymous`); `serverinfo` also works anonymously, so it only proves connectivity |
 | `bbs project list [--filter T]` / `bbs repo list [--project P] [--filter T]` | Discovery (many repos: filter) |
 | `bbs repo view [R]` | Default branch, clone URLs, flags |
-| `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH \| --from BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column); `--at` = target branch, `--from` = source branch |
+| `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH \| --from BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column; TITLE starts `[draft]`/`[queued]` when so); `--at` = target branch, `--from` = source branch |
 | `bbs pr list --role author\|reviewer\|participant [--state S]` | Dashboard across all repos (adds REPO column, no repo arg) |
 | `bbs pr view [R] ID` | `key: value` lines incl. `head` (11-char source head commit), reviewers, `comments:`/`tasks:` counts, `diff:` totals, merge status (`merge: blocked conflicted`), then description |
 | `bbs pr changes [R] ID` / `pr commits [R] ID` | `TYPE PATH` list / commits; both default to all rows (`--limit 0`) |
