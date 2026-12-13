@@ -2,3 +2,10 @@
 .env.*
 !.env.example
 /bbs
+
+# Working docs stay local: audits, code reviews, plans, feature requests
+/docs/audit-*.md
+/docs/code-review-*.md
+/docs/plan-*.md
+/docs/Impl_plan_*.md
+/docs/feature-request-*.md
