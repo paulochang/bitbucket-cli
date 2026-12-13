@@ -69,7 +69,7 @@ var helpBudget = map[string]int{
 	"pr thread reopen":   460,   // 394
 	"pr thread resolve":  460,   // 394
 	"pr unapprove":       340,   // 291
-	"pr view":            170,   // 140
+	"pr view":            200,   // 170
 	"project":            60,    // 44
 	"project list":       230,   // 200
 	"repo":               100,   // 82
@@ -137,7 +137,8 @@ var goldenCases = []struct {
 				`"author":{"user":{"name":"me"}},"fromRef":{"displayId":"f","latestCommit":"0123456789abcdef0123456789abcdef01234567"},"toRef":{"displayId":"main"},` +
 				`"reviewers":[{"user":{"name":"x"},"status":"APPROVED"}],` +
 				`"properties":{"mergeResult":{"outcome":"CLEAN","current":true},"commentCount":4,"openTaskCount":1,"resolvedTaskCount":2,"isQueued":false}}`,
-			"GET " + prPath + "/9/merge": `{"canMerge":true,"conflicted":false,"vetoes":[]}`,
+			"GET " + prPath + "/9/merge":              `{"canMerge":true,"conflicted":false,"vetoes":[]}`,
+			"GET " + prPath + "/9/diff-stats-summary": summaryBody,
 		})
 	}},
 	{"pr_comments", []string{"pr", "comments", "P/r", "9"}, func(t *testing.T) {

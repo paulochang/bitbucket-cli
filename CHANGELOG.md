@@ -7,6 +7,7 @@
 - New `compare --shortstat`: the same totals for `--from BASE --to TIP` (the inverted `from`/`to` of the server is swapped as for the other compare modes).
 - `compare --stat` on a diff the server truncated takes its totals line from the server's `diff-stats-summary` instead of the incomplete sum, and the note says so.
 - `pr view` shows `comments: N` and `tasks: N open, M resolved` (and `queued: yes` for a PR in the merge queue), read with `withProperties=true`; `pr view --raw` and `--json` now include `properties`.
+- `pr view` shows `diff: 6 files, +72 -19` from `diff-stats-summary` (one more request per view; `--json` adds `diffStats`, `--raw` skips it).
 - Breaking: the `(diff truncated by server...)` note of `compare --stat` and of the text diffs moved from stdout to stderr, like every other status line.
 - New `commit diff --shortstat`: the totals of one commit against its first parent.
 

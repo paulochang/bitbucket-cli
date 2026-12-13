@@ -18,7 +18,7 @@ import (
 
 func init() {
 	register(cmd{name: "pr", order: 40, usage: `pr list [PROJ/repo] [--state OPEN|MERGED|DECLINED|ALL] [--author USER] [--at BRANCH | --from BRANCH] | --role author|reviewer|participant [--state S]   ID, AUTHOR, FROM>TO, REVIEW, UPDATED, TITLE; --at = target branch, --from = source branch; --role = dashboard across repos (no repo arg; adds REPO column)
-pr view [PROJ/repo] ID                   key: value lines (incl. comments, tasks, merge status), then description
+pr view [PROJ/repo] ID                   key: value lines (incl. comments, tasks, diff totals, merge status), then description
 pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat|--shortstat]   unified diff as a/ b/ paths; --stat = per-file +/- (fetched with no context); --shortstat = totals only
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
@@ -302,9 +302,19 @@ func prView(args []string) error {
 			merge = nil // merge info is best-effort
 		}
 	}
+	var sum *diffSummary
+	if !c.raw { // totals are best-effort too, and --raw is the server's PR as is
+		var d diffSummary
+		if err := cl.Get(base+"/diff-stats-summary", nil, &d); err == nil {
+			sum = &d
+		}
+	}
 	if c.json {
 		if merge != nil {
 			pr["merge"] = merge
+		}
+		if sum != nil {
+			pr["diffStats"] = shortstatJSON(*sum)
 		}
 		return c.printJSON(pr)
 	}
@@ -331,6 +341,9 @@ func prView(args []string) error {
 		if q, _ := props["isQueued"].(bool); q {
 			kv("queued", "yes")
 		}
+	}
+	if sum != nil {
+		kv("diff", strings.TrimSpace(formatTotals(sum.Files, sum.Added, sum.Deleted)))
 	}
 	if merge != nil {
 		s := "ok"

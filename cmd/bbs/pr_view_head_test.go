@@ -71,3 +71,42 @@ func TestPrViewProperties(t *testing.T) {
 		})
 	}
 }
+
+func TestPrViewDiffTotals(t *testing.T) {
+	pr := `{"id":9,"title":"Ti","state":"OPEN","fromRef":{"displayId":"f"},"toRef":{"displayId":"main"}}`
+	merge := `{"canMerge":true,"conflicted":false,"vetoes":[]}`
+	t.Run("ok", func(t *testing.T) {
+		reqs, done := prServer(t, map[string]string{
+			"GET " + prPath + "/9": pr, "GET " + prPath + "/9/merge": merge,
+			"GET " + prPath + "/9/diff-stats-summary": summaryBody,
+		})
+		defer done()
+		out, se, err := runBoth("pr", "view", "P/r", "9")
+		if err != nil || se != "" || !strings.Contains(out, "to: main\ndiff: 6 files, +72 -19\nmerge: ok\n") {
+			t.Fatalf("%q %q %v", out, se, err)
+		}
+		out, _, err = runBoth("pr", "view", "P/r", "9", "--json")
+		if err != nil || !strings.Contains(out, `"diffStats":{"added":72,"deleted":19,"files":6}`) {
+			t.Fatalf("%q %v", out, err)
+		}
+		n := len(*reqs)
+		if _, _, err := runBoth("pr", "view", "P/r", "9", "--raw"); err != nil {
+			t.Fatal(err)
+		}
+		if find((*reqs)[n:], "GET", prPath+"/9/diff-stats-summary") != nil {
+			t.Fatal("--raw must not fetch the totals")
+		}
+	})
+	t.Run("failing GET drops the line", func(t *testing.T) {
+		_, done := prServer(t, map[string]string{"GET " + prPath + "/9": pr, "GET " + prPath + "/9/merge": merge})
+		defer done()
+		out, se, err := runBoth("pr", "view", "P/r", "9")
+		if err != nil || se != "" || strings.Contains(out, "diff:") || !strings.Contains(out, "merge: ok\n") {
+			t.Fatalf("%q %q %v", out, se, err)
+		}
+		out, _, err = runBoth("pr", "view", "P/r", "9", "--json")
+		if err != nil || strings.Contains(out, "diffStats") {
+			t.Fatalf("%q %v", out, err)
+		}
+	})
+}
