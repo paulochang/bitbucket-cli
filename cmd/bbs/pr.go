@@ -36,7 +36,7 @@ pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID] [--apply]   add reviewer
 pr reviewer remove [PROJ/repo] ID USER... [--apply]   prints "removed USER"; "USER not a reviewer" is a nothing-to-do; the user stays a participant   (write)
 pr reaction add [PROJ/repo] ID COMMENT_ID EMOTICON [--apply]   react to a comment (thumbsup, heart, tada, +1...); prints "reacted E on #C"; "you already reacted" is a nothing-to-do; a bad shortcut suggests close ones   (write)
 pr reaction remove [PROJ/repo] ID COMMENT_ID EMOTICON [--apply]   remove your reaction; prints "removed E from #C"; "you have no E reaction" is a nothing-to-do   (write)
-pr approve|unapprove|needs-work [PROJ/repo] ID... [--apply]   one or more PR ids (a first word with "/" is the repo); one failing id does not stop the rest (exit 1 at the end)   (write)
+pr approve|unapprove|needs-work [PROJ/repo] ID... [--apply]   one or more PR ids (a first word with "/" is the repo); one failing id does not stop the rest (exit 1 at the end); your own PR is refused   (write)
 pr merge [PROJ/repo] ID... [--strategy ID] [--message M] [--bypass-queue] [--apply]   a PR already MERGED is a nothing-to-do; a queued one prints "queued #N (merge queue)"; --bypass-queue skips the queue, needs repo admin; --strategy and --message can't be empty   (write)
 pr decline [PROJ/repo] ID... [--apply]   a PR already DECLINED is a nothing-to-do   (write)`, run: prMain})
 }
@@ -2113,6 +2113,15 @@ func prReview(name, status, past string, args []string) error {
 		would = "mark needs-work on #"
 	}
 	return prEach(ids, func(id string) error {
+		// The server refuses a review of your own PR with a message-less 400
+		// (observed), so the author is checked on the PR read, dry run included.
+		var pr map[string]any
+		if err := cl.Get(repoBase+"/pull-requests/"+id, nil, &pr); err != nil {
+			return err
+		}
+		if an, as := str(pr, "author", "user", "name"), str(pr, "author", "user", "slug"); strings.EqualFold(an, user) || (as != "" && strings.EqualFold(as, slug)) {
+			return errors.New("you are the author; you can't review your own PR")
+		}
 		if !c.apply {
 			return c.would(would + id)
 		}

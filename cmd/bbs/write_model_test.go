@@ -174,6 +174,8 @@ func TestSkippedIsAWarningOnStderr(t *testing.T) {
 func TestBatchPRIds(t *testing.T) {
 	t.Run("two ids, one fails: both attempted, exit 1", func(t *testing.T) {
 		reqs, done := prSeqServer(t, map[string][]seqResp{
+			"GET " + prPath + "/9":                           {{200, wmPR("9", "OPEN")}},
+			"GET " + prPath + "/10":                          {{200, wmPR("10", "OPEN")}},
 			"PUT " + prPath + "/9/participants/alice.example":  {{200, `{"approved":true}`}},
 			"PUT " + prPath + "/10/participants/alice.example": {{404, `{"errors":[{"message":"no PR 10"}]}`}},
 			"GET /rest/api/1.0/users":                        {{200, `{"values":[{"name":"alice.example","slug":"alice.example"}],"isLastPage":true}`}},

@@ -256,3 +256,51 @@ func TestPrDraftComment(t *testing.T) {
 		})
 	}
 }
+
+// A review of your own PR is a message-less 400 on the server (observed on the playground), so
+// the author on the PR read is compared with the token's user before any PUT.
+func TestPrReviewOwnPR(t *testing.T) {
+	own := strings.Replace(wmPR("9", "OPEN"), `"name":"al","slug":"al"`, `"name":"Alice.Example","slug":"alice.example"`, 1)
+	usersGet := seqResp{200, `{"values":[{"name":"alice.example","slug":"alice.example"}],"isLastPage":true}`}
+	t.Run("single id, every review verb, no PUT", func(t *testing.T) {
+		for _, sub := range []string{"approve", "unapprove", "needs-work"} {
+			reqs, done := prSeqServer(t, map[string][]seqResp{
+				"GET /rest/api/1.0/users": {usersGet},
+				"GET " + prPath + "/9":    {{200, own}},
+			})
+			out, _, err := roRun("pr", sub, "P/r", "9", "--apply")
+			done()
+			if err == nil || exitOf(err) != 1 || out != "" || err.Error() != "you are the author; you can't review your own PR" {
+				t.Fatalf("%s: %q %v", sub, out, err)
+			}
+			if find(*reqs, "PUT", prPath+"/9/participants/alice.example") != nil {
+				t.Fatalf("%s sent a PUT: %v", sub, *reqs)
+			}
+		}
+	})
+	t.Run("dry run refuses too", func(t *testing.T) {
+		_, done := prSeqServer(t, map[string][]seqResp{"GET /rest/api/1.0/users": {usersGet}, "GET " + prPath + "/9": {{200, own}}})
+		defer done()
+		out, _, err := roRun("pr", "approve", "P/r", "9")
+		if err == nil || out != "" {
+			t.Fatalf("%q %v", out, err)
+		}
+	})
+	t.Run("batch: the other ids still run, exit 1", func(t *testing.T) {
+		reqs, done := prSeqServer(t, map[string][]seqResp{
+			"GET /rest/api/1.0/users":                        {usersGet},
+			"GET " + prPath + "/9":                           {{200, own}},
+			"GET " + prPath + "/10":                          {{200, wmPR("10", "OPEN")}},
+			"PUT " + prPath + "/10/participants/alice.example": {{200, `{"approved":true}`}},
+		})
+		defer done()
+		out, errOut, err := roRun("pr", "approve", "P/r", "9", "10", "--apply")
+		if err == nil || exitOf(err) != 1 || out != "approved #10\n" ||
+			!strings.Contains(errOut, "error: #9: you are the author; you can't review your own PR\n") || !strings.Contains(err.Error(), "1 of 2 failed") {
+			t.Fatalf("%q %q %v", out, errOut, err)
+		}
+		if find(*reqs, "PUT", prPath+"/9/participants/alice.example") != nil || find(*reqs, "PUT", prPath+"/10/participants/alice.example") == nil {
+			t.Fatal(*reqs)
+		}
+	})
+}

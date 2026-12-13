@@ -40,6 +40,7 @@ func userServer(t *testing.T, extra map[string]string) *[]prReq {
 
 func TestSlugDiffersFromUsername(t *testing.T) {
 	reqs := userServer(t, map[string]string{
+		"GET " + prPath + "/9":                                `{"id":9,"version":1,"author":{"user":{"name":"al","slug":"al"}}}`,
 		"PUT " + prPath + "/9/participants/john.doe_corp.com": `{"status":"APPROVED"}`,
 	})
 	if out := runOut(t, "me"); !strings.Contains(out, "slug: john.doe_corp.com") {
