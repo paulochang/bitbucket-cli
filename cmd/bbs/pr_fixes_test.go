@@ -45,7 +45,7 @@ func TestSlugDiffersFromUsername(t *testing.T) {
 	if out := runOut(t, "me"); !strings.Contains(out, "slug: john.doe_corp.com") {
 		t.Fatalf("%q", out)
 	}
-	if err := prReview("approve", "APPROVED", "approved", []string{"P/r", "9"}); err != nil {
+	if err := prReview("approve", "APPROVED", "approved", []string{"P/r", "9", "--apply"}); err != nil {
 		t.Fatal(err)
 	}
 	if find(*reqs, "PUT", prPath+"/9/participants/john.doe_corp.com") == nil {

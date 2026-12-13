@@ -25,7 +25,7 @@ func tkTask(state string, version int, resolvedThread bool) string {
 
 func tkRun(sub string, args ...string) (string, error) {
 	var err error
-	out := capture(func() { err = run(append([]string{"pr", "task", sub}, args...)) })
+	out := capture(func() { err = run(append(append([]string{"pr", "task", sub}, args...), "--apply")) })
 	return out, err
 }
 
@@ -77,16 +77,16 @@ func TestPrTaskNoop(t *testing.T) {
 	for _, c := range []struct {
 		sub, state, out string
 	}{
-		{"resolve", "RESOLVED", "#12 already resolved\n"},
-		{"reopen", "OPEN", "#12 already open\n"},
-		{"reopen", "", "#12 already open\n"},
+		{"resolve", "RESOLVED", "nothing to do: #12 already resolved\n"},
+		{"reopen", "OPEN", "nothing to do: #12 already open\n"},
+		{"reopen", "", "nothing to do: #12 already open\n"},
 	} {
 		t.Run(c.sub+" "+c.state, func(t *testing.T) {
 			reqs, done := prSeqServer(t, tkRoutes(c.state, 2, seqResp{200, `{}`}))
 			defer done()
-			out, err := tkRun(c.sub, "P/r", "9", "12")
-			if err != nil || out != c.out {
-				t.Fatalf("%q %v", out, err)
+			out, errOut, err := runBoth("pr", "task", c.sub, "P/r", "9", "12", "--apply")
+			if err != nil || out != "" || errOut != c.out {
+				t.Fatalf("%q %q %v", out, errOut, err)
 			}
 			if find(*reqs, "PUT", tkCm) != nil {
 				t.Fatal("PUT sent")

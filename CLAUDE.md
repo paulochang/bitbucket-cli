@@ -25,7 +25,7 @@ To try a command against the server, `BITBUCKET_URL` (e.g. `https://bitbucket.ex
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it. Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` as a test (`pr comment view` is the one read in that group). Write commands are tested with httptest only.
+- **Treat the live server as production.** Only run read commands against it. Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest only.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index
@@ -46,10 +46,12 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - `parse` accepts flags and positionals in any order, stops at `--`, and returns every flag error except `-h` as a usage error. A value flag followed by a word that looks like a flag (`-x`, `--x`; not `- item`, `-1` or `-`) is a usage error (write `--flag=-x`), and an unknown `--repo`/`-R` gets a hint to pass PROJ/repo as the first positional.
   - `pageFlags` adds `--limit` (default 25, 0 = all) and `--start`. `allFlags` (`pr.go`) is the same with default 0, for lists that show everything by default.
   - `common.client()` loads config and builds the HTTP client.
+  - `applyFlag(fs, c)` (`apply.go`) adds `--apply` to every `(write)` command: without it the command does its reads, sends no POST, PUT or DELETE and prints one `would ... (add --apply)` line via `c.would`. No-ops go through `prNoop` (`nothing to do: ...` on stderr) and skips through `warn`. Every `(write)` usage line shows `[--apply]`.
   - Output goes through `emitList`/`printTSV`/`kv`, and `prune` builds the `--json` output.
 - **Repo argument:**
   - `repoArg` and `repoArgN(pos, n)` treat a positional as `PROJ/repo` only when there are n+1 positionals. Otherwise the repo comes from `git remote get-url origin` (`inferRepo`/`parseRemote`).
   - Because of this, branch-like values go in flags (`--at`, `--branch`, `--from`, `--to`), never positionals.
+  - Exception: `pr approve|unapprove|needs-work|merge|decline` take `ID...`, so there a first positional containing `/` is `PROJ/repo` and every other positional must be a PR id (`prBatch`; anything else is a usage error before any request).
 - **`internal/client`:**
   - `Get`, `GetPaged` (follows `nextPageStart`, 100 per page, up to `--limit`), `GetText` (`/raw/`), `GetPlain`, `Post`, `Put` and `Delete`.
   - `GetPlain` fetches text diffs and must send exactly `Accept: text/plain`, or the server returns JSON or 406.
@@ -83,6 +85,7 @@ The skill documents this contract to agents, so any change to it is user-facing.
   - `prSeqServer` in `pr_test.go`, for multi-step writes (GET → PUT → GET …): a FIFO of responses per `"METHOD path"` (the last one repeats) and an ordered log of method, path, query and body.
   - All three set `BITBUCKET_URL`, `BITBUCKET_TOKEN` and a temporary `BITBUCKET_CONFIG`, which also keeps the context-path cache out of `~`.
   - Tests that run the real `main()` (`runMainHelper` in `usage_test.go`) also set `HOME`, `BITBUCKET_CONFIG`, `BBS_LOG_FILE=` and `BBS_LOG=`, so the usage log never reaches the real `~`. Log tests set `BBS_LOG_FILE` to a temp file.
+- **Write tests:** a test that checks what a write sends must pass `--apply`. `TestContractWriteDryRun` (`contract_test.go`) derives the write leaves from the `(write)` usage lines and needs a valid invocation for each in `dryArgs`, so a new write command needs an entry there.
 - **Drift tests:** `cmd/bbs/drift_test.go` reads the dispatch code with `go/ast` and fails when the top-level help, every level's `-h`, each leaf's flags, `SKILL.md` and the `Environment:` line disagree with it or with each other (offline; `-h` runs with no credentials and no config, so it must not load config or call the server). A new command or flag therefore needs its usage line and a `SKILL.md` mention, and a new env var needs both the `Environment:` line and the skill.
 - **Live suite:** `cmd/bbs/live_test.go` (build tag `live`) builds the binary once and runs it with a temporary config from a neutral working directory. A guard refuses write subcommands: `liveDenied` and `liveRefused` (which allows exactly `pr comment view`) live in the untagged `liveguard_test.go`, so `TestLiveRefused` runs in the normal suite. Mark a new write subcommand's usage line `(write)` and add it to `liveDenied`; `TestLiveGuardDeniesWrites` fails if a `(write)` subcommand is missing.
 

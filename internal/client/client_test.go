@@ -21,6 +21,7 @@ func newClient(t *testing.T, url string) *Client {
 		t.Fatal(err)
 	}
 	c.CachePath = filepath.Join(t.TempDir(), "cache.json")
+	c.Writes = true
 	return c
 }
 
@@ -290,5 +291,44 @@ func TestUsernameAnonymous(t *testing.T) {
 	want := "bitbucket: the request was treated as anonymous: the token from BITBUCKET_TOKEN was sent but not accepted (expired or revoked?)"
 	if err == nil || err.Error() != want {
 		t.Fatal(err)
+	}
+}
+
+// Prevents: a write method leaving the client when the command did not pass --apply.
+func TestWritesBlockedWithoutApply(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/application-properties") {
+			hits++
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	c.Writes = false
+	for _, m := range []string{"POST", "PUT", "DELETE", "PATCH"} {
+		err := c.Do(m, "/rest/api/1.0/x", nil, map[string]any{}, nil)
+		if err == nil || !strings.HasPrefix(err.Error(), "internal: write blocked without --apply ("+m+" ") {
+			t.Errorf("%s: %v", m, err)
+		}
+	}
+	if _, err := c.Raw("DELETE", "/rest/api/1.0/x", nil, nil); err == nil {
+		t.Error("Raw DELETE not blocked")
+	}
+	if hits != 0 {
+		t.Fatalf("%d request(s) sent", hits)
+	}
+	if err := c.Get("/rest/api/1.0/x", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ReadPost("/rest/search/latest/search", map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	c.Writes = true
+	if err := c.Post("/rest/api/1.0/x", map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hits != 3 {
+		t.Fatalf("hits %d, want 3 (GET, read POST, allowed POST)", hits)
 	}
 }

@@ -25,6 +25,7 @@ type common struct {
 	raw      bool
 	insecure bool
 	caFile   string
+	apply    bool // --apply, on write commands only (applyFlag)
 }
 
 // newFlags creates a FlagSet with the common flags (--json --raw --insecure --ca-file).
@@ -131,7 +132,12 @@ func (c *common) client() (*client.Client, error) {
 	if c.caFile != "" {
 		cfg.CAFile = c.caFile
 	}
-	return client.New(cfg)
+	cl, err := client.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cl.Writes = c.apply
+	return cl, nil
 }
 
 // subs maps subcommand names to run funcs (see dispatch).

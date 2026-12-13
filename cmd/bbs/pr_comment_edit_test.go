@@ -23,7 +23,7 @@ func ceComment(version int, editable, resolved bool) string {
 
 func ceRun(args ...string) (string, error) {
 	var err error
-	out := capture(func() { err = run(append([]string{"pr", "comment", "edit"}, args...)) })
+	out := capture(func() { err = run(append(append([]string{"pr", "comment", "edit"}, args...), "--apply")) })
 	return out, err
 }
 

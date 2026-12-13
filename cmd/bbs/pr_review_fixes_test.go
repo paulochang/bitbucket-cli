@@ -43,7 +43,7 @@ func TestPrErrorsKeepClientError(t *testing.T) {
 			"GET " + roBase + "/activities":  {{200, cvActivities(roRootWithReply(true))}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x", "--apply")
 		want := "thread #10 is resolved; reopen it with bbs pr thread reopen or pass --reopen"
 		if err == nil || err.Error() != want || status(err) != 400 || logKind(err) != "api" {
 			t.Fatalf("%v %d", err, status(err))
@@ -101,7 +101,7 @@ func TestPrCommentRootNotFoundKinds(t *testing.T) {
 			"GET " + roBase: {{404, `<html><body>Not Found</body></html>`}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "10", "--reopen", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "10", "--reopen", "--body", "x", "--apply")
 		if err == nil || err.Error() != "bitbucket: HTTP 404: PR 9 not found in P/r" {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestPrCommentRootNotFoundKinds(t *testing.T) {
 			"GET " + roBase: {{200, `{"id":9}`}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "10", "--reopen", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "10", "--reopen", "--body", "x", "--apply")
 		if err == nil || err.Error() != "comment #10 not found in PR 9" {
 			t.Fatal(err)
 		}
@@ -168,7 +168,7 @@ func TestPrCommentNeedsBody(t *testing.T) {
 
 func TestPrCommentDispatch(t *testing.T) {
 	for _, w := range []string{"help"} {
-		out, err := runOutErr("pr", "comment", w)
+		out, err := runOutErr("pr", "comment", w, "--apply")
 		if err != nil || strings.Count(out, "\n") != 4 || !strings.HasPrefix(out, "pr comment [PROJ/repo] ID") ||
 			!strings.Contains(out, "\npr comment view ") || !strings.Contains(out, "\npr comment edit ") {
 			t.Fatalf("%s: %v %q", w, err, out)
@@ -176,7 +176,7 @@ func TestPrCommentDispatch(t *testing.T) {
 	}
 	// -h and --help go to the comment handler's flag set: its own line only
 	for _, w := range []string{"-h", "--help"} {
-		out, _ := runOutErr("pr", "comment", w)
+		out, _ := runOutErr("pr", "comment", w, "--apply")
 		if !strings.HasPrefix(out, "pr comment [PROJ/repo] ID") || strings.Contains(out, "pr comment view") {
 			t.Fatalf("%s: %q", w, out)
 		}
@@ -189,7 +189,7 @@ func TestPrCommentDispatch(t *testing.T) {
 	// a plain comment still posts, and the other dispatch users are untouched
 	reqs, done := prServer(t, map[string]string{"POST " + prPath + "/9/comments": `{"id":5}`})
 	defer done()
-	if out := runOut(t, "pr", "comment", "P/r", "9", "--body", "x"); out != "commented #5\n" {
+	if out := runOut(t, "pr", "comment", "P/r", "9", "--body", "x", "--apply"); out != "commented #5\n" {
 		t.Fatalf("%q", out)
 	}
 	if find(*reqs, "POST", prPath+"/9/comments") == nil {

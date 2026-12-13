@@ -69,7 +69,7 @@ func TestPrCommentReplyDiagnosis(t *testing.T) {
 			"GET " + roBase + "/activities":  {{200, cvActivities(roRootWithReply(true))}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x", "--apply")
 		want := "thread #10 is resolved; reopen it with bbs pr thread reopen or pass --reopen"
 		if err == nil || err.Error() != want || errors.As(err, new(usageError)) {
 			t.Fatal(err)
@@ -84,7 +84,7 @@ func TestPrCommentReplyDiagnosis(t *testing.T) {
 			"GET " + roBase + "/comments/11": {{200, roComment(11, 1, false)}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x", "--apply")
 		if err == nil || !strings.Contains(err.Error(), "HTTP 400") || strings.Contains(err.Error(), "resolved") {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestPrCommentReplyDiagnosis(t *testing.T) {
 	t.Run("failed diagnosis keeps the original error", func(t *testing.T) {
 		_, done := prSeqServer(t, map[string][]seqResp{"POST " + roBase + "/comments": {html400}})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--body", "x", "--apply")
 		if err == nil || !strings.Contains(err.Error(), "HTTP 400") {
 			t.Fatal(err)
 		}
@@ -114,7 +114,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		// only the final resolve re-reads it
 		reqs, done := prSeqServer(t, roReplyRoutes(seqResp{200, `{"id":12,"version":0}`}, seqResp{200, roComment(10, 3, false)}))
 		defer done()
-		out, errOut, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x")
+		out, errOut, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--apply")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		reqs, done := prSeqServer(t, roReplyRoutes(seqResp{500, `{"errors":[{"message":"boom"}]}`},
 			seqResp{200, roComment(10, 3, true)}, seqResp{200, roComment(10, 3, false)}))
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--apply")
 		if err == nil || !strings.Contains(err.Error(), "boom") {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		routes["PUT "+roBase+"/comments/10"] = []seqResp{{200, `{"id":10}`}, {500, `{"errors":[{"message":"nope"}]}`}}
 		_, done := prSeqServer(t, routes)
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--apply")
 		if err == nil || !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "nope") {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		routes["PUT "+roBase+"/comments/10"] = []seqResp{{403, `{"errors":[{"message":"no way"}]}`}}
 		reqs, done := prSeqServer(t, routes)
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--apply")
 		if err == nil || !strings.Contains(err.Error(), "can't reopen thread #10: no way") {
 			t.Fatal(err)
 		}
@@ -177,7 +177,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		routes["GET "+roBase+"/activities"] = []seqResp{{200, cvActivities(roRootWithReply(false))}}
 		reqs, done := prSeqServer(t, routes)
 		defer done()
-		out, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x")
+		out, _, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--apply")
 		if err != nil || out != "commented #12\n" {
 			t.Fatal(out, err)
 		}
@@ -189,7 +189,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 		_, done := prSeqServer(t, roReplyRoutes(seqResp{200, `{"id":12,"version":0}`},
 			seqResp{200, roComment(10, 3, true)}, seqResp{200, roComment(10, 3, false)}))
 		defer done()
-		out, errOut, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--json")
+		out, errOut, err := roRun("pr", "comment", "P/r", "9", "--reply", "11", "--reopen", "--body", "x", "--json", "--apply")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +204,7 @@ func TestPrCommentReplyReopen(t *testing.T) {
 	t.Run("without --reply is a usage error", func(t *testing.T) {
 		reqs, done := prSeqServer(t, map[string][]seqResp{})
 		defer done()
-		_, _, err := roRun("pr", "comment", "P/r", "9", "--reopen", "--body", "x")
+		_, _, err := roRun("pr", "comment", "P/r", "9", "--reopen", "--body", "x", "--apply")
 		if err == nil || !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "--reopen") {
 			t.Fatal(err)
 		}
@@ -226,7 +226,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 			"PUT " + roBase + "/comments/10": {{200, `{"id":10}`}, {200, `{"id":10,"version":4}`}, {200, `{"id":10}`}},
 		})
 		defer done()
-		out, errOut, err := roRun("pr", "comment", "edit", "P/r", "9", "10", "--reopen", "--body", "new")
+		out, errOut, err := roRun("pr", "comment", "edit", "P/r", "9", "10", "--reopen", "--body", "new", "--apply")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +257,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 			"PUT " + roBase + "/comments/11": {{200, `{"id":11,"version":2}`}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "edit", "P/r", "9", "11", "--reopen", "--body", "new")
+		_, _, err := roRun("pr", "comment", "edit", "P/r", "9", "11", "--reopen", "--body", "new", "--apply")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +274,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 			"GET " + roBase + "/comments/11": {{200, `{"id":11,"version":1,"threadResolved":true,"permittedOperations":{"editable":false}}`}},
 		})
 		defer done()
-		_, _, err := roRun("pr", "comment", "edit", "P/r", "9", "11", "--reopen", "--body", "new")
+		_, _, err := roRun("pr", "comment", "edit", "P/r", "9", "11", "--reopen", "--body", "new", "--apply")
 		if err == nil || err.Error() != "can't edit #11: only its author can" {
 			t.Fatal(err)
 		}
@@ -289,7 +289,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 			"PUT " + roBase + "/comments/10": {{200, `{"id":10}`}, {200, `{"id":10,"version":4}`}, {200, `{"id":10}`}},
 		})
 		defer done()
-		out, errOut, err := roRun("pr", "comment", "edit", "P/r", "9", "10", "--reopen", "--body", "new", "--json")
+		out, errOut, err := roRun("pr", "comment", "edit", "P/r", "9", "10", "--reopen", "--body", "new", "--json", "--apply")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +304,7 @@ func TestPrCommentEditReopen(t *testing.T) {
 	t.Run("without --reopen the hint names it", func(t *testing.T) {
 		reqs, done := prSeqServer(t, map[string][]seqResp{"GET " + roBase + "/comments/10": {{200, roComment(10, 3, true)}}})
 		defer done()
-		_, _, err := roRun("pr", "comment", "edit", "P/r", "9", "10", "--body", "new")
+		_, _, err := roRun("pr", "comment", "edit", "P/r", "9", "10", "--body", "new", "--apply")
 		want := "thread is resolved, so its comments can't be edited; reopen it with bbs pr thread reopen or pass --reopen"
 		if err == nil || err.Error() != want {
 			t.Fatal(err)

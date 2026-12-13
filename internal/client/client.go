@@ -31,6 +31,9 @@ type Client struct {
 	TokenFrom string // where Token came from, for error messages
 	CachePath string // where the detected base is cached ("" disables)
 	HTTP      *http.Client
+	// Writes allows POST, PUT, DELETE and other non-read methods. The commands set it
+	// from --apply; without it a write is an internal error and nothing is sent.
+	Writes bool
 
 	base     string // resolved base incl. context path
 	username string // from X-AUSERNAME
@@ -200,7 +203,7 @@ func (c *Client) Do(method, path string, query url.Values, body, out any) error 
 		}
 		rdr = bytes.NewReader(b)
 	}
-	data, err := c.request(method, path, query, rdr, body != nil, "application/json")
+	data, err := c.request(method, path, query, rdr, body != nil, "application/json", false)
 	if err != nil {
 		return err
 	}
@@ -217,14 +220,14 @@ func (c *Client) Get(path string, query url.Values, out any) error {
 
 // GetText returns a GET body as a string (for .diff and /raw/ endpoints).
 func (c *Client) GetText(path string, query url.Values) (string, error) {
-	data, err := c.request("GET", path, query, nil, false, "text/plain, */*")
+	data, err := c.request("GET", path, query, nil, false, "text/plain, */*", false)
 	return string(data), err
 }
 
 // GetPlain is GetText with `Accept: text/plain` only. Bitbucket's /diff/{path}
 // endpoints return JSON when */* is also accepted.
 func (c *Client) GetPlain(path string, query url.Values) (string, error) {
-	data, err := c.request("GET", path, query, nil, false, "text/plain")
+	data, err := c.request("GET", path, query, nil, false, "text/plain", false)
 	return string(data), err
 }
 
@@ -237,6 +240,33 @@ func (c *Client) Put(path string, body, out any) error { return c.Do("PUT", path
 // Delete sends a DELETE with an optional JSON body (some endpoints need one).
 func (c *Client) Delete(path string, query url.Values, body any) error {
 	return c.Do("DELETE", path, query, body, nil)
+}
+
+// ReadPost sends a POST that only reads (the search endpoint takes its query as
+// a body). It is the one write-method call allowed without Writes.
+func (c *Client) ReadPost(path string, body, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	data, err := c.request("POST", path, nil, bytes.NewReader(b), true, "application/json", true)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(data) > 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+// Raw sends method to path with an optional pre-encoded JSON body and returns
+// the response body untouched (the api passthrough). The path must start with /rest/.
+func (c *Client) Raw(method, path string, query url.Values, body []byte) ([]byte, error) {
+	var rdr io.Reader
+	if body != nil {
+		rdr = bytes.NewReader(body)
+	}
+	return c.request(method, path, query, rdr, body != nil, "application/json, text/plain;q=0.9", false)
 }
 
 // GetPaged fetches a paged endpoint, following nextPageStart until limit values
@@ -281,7 +311,7 @@ func (c *Client) GetPaged(path string, query url.Values, limit, start int) (valu
 // Username returns the authenticated user name (X-AUSERNAME response header).
 func (c *Client) Username() (string, error) {
 	if c.username == "" {
-		if _, err := c.request("GET", API+"/application-properties", nil, nil, false, "application/json"); err != nil {
+		if _, err := c.request("GET", API+"/application-properties", nil, nil, false, "application/json", false); err != nil {
 			return "", err
 		}
 	}
@@ -293,7 +323,10 @@ func (c *Client) Username() (string, error) {
 	return c.username, nil
 }
 
-func (c *Client) request(method, path string, query url.Values, body io.Reader, hasBody bool, accept string) ([]byte, error) {
+func (c *Client) request(method, path string, query url.Values, body io.Reader, hasBody bool, accept string, readPost bool) ([]byte, error) {
+	if method != "GET" && method != "HEAD" && !c.Writes && !readPost {
+		return nil, fmt.Errorf("internal: write blocked without --apply (%s %s)", method, path)
+	}
 	base, err := c.Base()
 	if err != nil {
 		return nil, err

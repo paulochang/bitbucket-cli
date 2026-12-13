@@ -38,7 +38,7 @@ func TestPrEditTitle(t *testing.T) {
 	reqs, done := editServer(t, editPR)
 	defer done()
 	out := capture(func() {
-		if err := prEdit([]string{"P/r", "9", "--title", "New"}); err != nil {
+		if err := prEdit([]string{"P/r", "9", "--title", "New", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -75,7 +75,7 @@ func TestPrEditTo(t *testing.T) {
 	reqs, done := editServer(t, editPR)
 	defer done()
 	capture(func() {
-		if err := prEdit([]string{"P/r", "9", "--to", "feature/x"}); err != nil {
+		if err := prEdit([]string{"P/r", "9", "--to", "feature/x", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -99,7 +99,7 @@ func TestPrEditDraftReady(t *testing.T) {
 		get := strings.Replace(editPR, `"draft":false`, `"draft":`+map[bool]string{true: "false", false: "true"}[want], 1)
 		reqs, done := editServer(t, get)
 		capture(func() {
-			if err := prEdit([]string{"P/r", "9", flag}); err != nil {
+			if err := prEdit([]string{"P/r", "9", flag, "--apply"}); err != nil {
 				t.Fatal(flag, err)
 			}
 		})
@@ -108,7 +108,7 @@ func TestPrEditDraftReady(t *testing.T) {
 			t.Fatal(flag, d)
 		}
 	}
-	err := prEdit([]string{"P/r", "9", "--draft", "--ready"})
+	err := prEdit([]string{"P/r", "9", "--draft", "--ready", "--apply"})
 	if !errors.As(err, new(usageError)) {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestPrEditDescriptionStdin(t *testing.T) {
 	defer done()
 	stdinFrom(t, "line1\nline2\n")
 	capture(func() {
-		if err := prEdit([]string{"P/r", "9", "--description-file", "-"}); err != nil {
+		if err := prEdit([]string{"P/r", "9", "--description-file", "-", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -137,20 +137,20 @@ func TestPrEditUnchanged(t *testing.T) {
 		{"--ready"},
 	} {
 		reqs, done := editServer(t, editPR)
-		out := capture(func() {
-			if err := prEdit(append([]string{"P/r", "9"}, args...)); err != nil {
+		out, errOut := captureBoth(func() {
+			if err := prEdit(append([]string{"P/r", "9", "--apply"}, args...)); err != nil {
 				t.Fatal(args, err)
 			}
 		})
 		done()
-		if out != "#9 unchanged\n" || find(*reqs, "PUT", prPath+"/9") != nil {
+		if out != "" || errOut != "nothing to do: #9 unchanged\n" || find(*reqs, "PUT", prPath+"/9") != nil {
 			t.Fatalf("%v: %q %v", args, out, *reqs)
 		}
 	}
 	reqs, done := editServer(t, editPR)
 	defer done()
 	out := capture(func() {
-		if err := prEdit([]string{"P/r", "9", "--title", "Old", "--json"}); err != nil {
+		if err := prEdit([]string{"P/r", "9", "--title", "Old", "--json", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -178,7 +178,7 @@ func TestPrEditUsageErrors(t *testing.T) {
 func TestPrEditConflict(t *testing.T) {
 	reqs, done := editServer(t, editPR, seqResp{409, `{"errors":[{"message":"Version out of date","exceptionName":"com.atlassian.bitbucket.pull.PullRequestOutOfDateException"}]}`})
 	defer done()
-	err := prEdit([]string{"P/r", "9", "--title", "New"})
+	err := prEdit([]string{"P/r", "9", "--title", "New", "--apply"})
 	var ce *client.Error
 	if err == nil || err.Error() != "PR #9 changed since it was read; run again" || !errors.As(err, &ce) || ce.Status != 409 {
 		t.Fatalf("%v", err)
@@ -189,7 +189,7 @@ func TestPrEditConflict(t *testing.T) {
 func TestPrEditConflictOther(t *testing.T) {
 	_, done := editServer(t, editPR, seqResp{409, `{"errors":[{"message":"Only one open pull request may exist for a given source and target branch"}]}`})
 	defer done()
-	err := prEdit([]string{"P/r", "9", "--to", "dev"})
+	err := prEdit([]string{"P/r", "9", "--to", "dev", "--apply"})
 	var ce *client.Error
 	if err == nil || strings.Contains(err.Error(), "changed since") || !strings.Contains(err.Error(), "Only one open pull request") || !errors.As(err, &ce) || ce.Status != 409 {
 		t.Fatalf("%v", err)
@@ -199,7 +199,7 @@ func TestPrEditConflictOther(t *testing.T) {
 func TestPrEditNoVersion(t *testing.T) {
 	reqs, done := editServer(t, strings.Replace(editPR, `"version":4,`, "", 1))
 	defer done()
-	err := prEdit([]string{"P/r", "9", "--title", "New"})
+	err := prEdit([]string{"P/r", "9", "--title", "New", "--apply"})
 	if err == nil || errors.As(err, new(usageError)) || find(*reqs, "PUT", prPath+"/9") != nil {
 		t.Fatalf("%v", err)
 	}
@@ -209,7 +209,7 @@ func TestPrEditJSONRaw(t *testing.T) {
 	_, done := editServer(t, editPR, seqResp{0, `{"id":9,"version":5,"title":"New","links":{"self":[{"href":"h"}]},"extra":1}`})
 	defer done()
 	out := capture(func() {
-		if err := prEdit([]string{"P/r", "9", "--title", "New", "--json"}); err != nil {
+		if err := prEdit([]string{"P/r", "9", "--title", "New", "--json", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -217,7 +217,7 @@ func TestPrEditJSONRaw(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 	out = capture(func() {
-		if err := prEdit([]string{"P/r", "9", "--title", "New", "--raw"}); err != nil {
+		if err := prEdit([]string{"P/r", "9", "--title", "New", "--raw", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})

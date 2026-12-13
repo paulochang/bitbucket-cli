@@ -105,7 +105,7 @@ func searchMain(args []string) error {
 		} `json:"code"`
 	}
 	var rawResp json.RawMessage
-	if err := cl.Post("/rest/search/latest/search", body, &rawResp); err != nil {
+	if err := cl.ReadPost("/rest/search/latest/search", body, &rawResp); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(rawResp, &resp); err != nil {

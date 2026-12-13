@@ -9,6 +9,7 @@ import (
 	"flag"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -314,7 +315,7 @@ func TestParseDashValueForms(t *testing.T) {
 	}
 	// A bullet-list comment body reaches the server; a flag-like body does not.
 	before := srv.Total()
-	if _, _, err := runChecked("pr", "comment", "P/r", "9", "--body", "- item"); isExit2(err) || srv.Total() == before {
+	if _, _, err := runChecked("pr", "comment", "P/r", "9", "--body", "- item", "--apply"); isExit2(err) || srv.Total() == before {
 		t.Errorf(`--body "- item" must be accepted and sent: err %v, requests %d`, err, srv.Total()-before)
 	}
 	strictCase(t, srv, "pr", "comment", "P/r", "9", "--body", "--json")
@@ -383,7 +384,141 @@ func TestContractRepoFlagHint(t *testing.T) {
 	}
 }
 
-// theme 3+: not covered here (dry runs, `--apply`, version): see their own tests.
+// dryServer answers the reads every write leaf needs with plausible JSON and counts
+// every request that is not a GET. Comment 10 is an open thread root, 11 a resolved
+// root, 12 an open task, 13 a resolved task; PR 9 is open, by al, reviewed by bob.
+func newDryServer(t *testing.T) *countServer {
+	t.Helper()
+	noGitRepo(t)
+	c := &countServer{}
+	comment := func(id int, resolved bool, task bool, state string) string {
+		sev := "NORMAL"
+		if task {
+			sev = "BLOCKER"
+		}
+		return `{"id":` + strconv.Itoa(id) + `,"version":1,"text":"t","severity":"` + sev + `","state":"` + state + `","threadResolved":` +
+			strconv.FormatBool(resolved) + `,"permittedOperations":{"editable":true,"deletable":true}}`
+	}
+	cm := map[string]string{
+		"10": comment(10, false, false, "OPEN"), "11": comment(11, true, false, "OPEN"),
+		"12": comment(12, false, true, "OPEN"), "13": comment(13, false, true, "RESOLVED"),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.total.Add(1)
+		if r.Method != http.MethodGet {
+			c.nonGet.Add(1)
+			w.WriteHeader(500)
+			return
+		}
+		p := r.URL.Path
+		switch {
+		case strings.HasSuffix(p, "/application-properties"):
+			w.Header().Set("X-AUSERNAME", "alice.example")
+			w.Write([]byte(`{}`))
+		case strings.HasSuffix(p, "/users"):
+			w.Write([]byte(`{"values":[{"name":"alice.example","slug":"alice.example"}],"isLastPage":true}`))
+		case strings.HasSuffix(p, "/default-branch"):
+			w.Write([]byte(`{"id":"refs/heads/main"}`))
+		case strings.HasSuffix(p, "/activities"):
+			var vs []string
+			for _, id := range []string{"10", "11", "12", "13"} {
+				vs = append(vs, `{"action":"COMMENTED","commentAction":"ADDED","comment":`+cm[id]+`}`)
+			}
+			w.Write([]byte(`{"isLastPage":true,"values":[` + strings.Join(vs, ",") + `]}`))
+		case strings.Contains(p, "/comments/"):
+			if b, ok := cm[p[strings.LastIndex(p, "/")+1:]]; ok {
+				w.Write([]byte(b))
+				return
+			}
+			w.WriteHeader(404)
+			w.Write([]byte(`{"errors":[{"message":"no comment"}]}`))
+		case strings.Contains(p, "/pull-requests/"):
+			w.Write([]byte(wmPR("9", "OPEN")))
+		default:
+			w.WriteHeader(404)
+			w.Write([]byte(`{"errors":[{"message":"no route"}]}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("BITBUCKET_URL", srv.URL)
+	t.Setenv("BITBUCKET_TOKEN", "tok")
+	t.Setenv("BITBUCKET_CONFIG", t.TempDir()+"/config.json")
+	t.Setenv("BBS_LOG_FILE", "")
+	t.Setenv("BBS_LOG", "")
+	return c
+}
+
+// writeLeaves returns the command paths whose usage line is marked (write), from the help.
+func writeLeaves(t *testing.T) []string {
+	t.Helper()
+	var ps []string
+	for _, l := range helpLines(t) {
+		if strings.Contains(l.text, "(write)") {
+			ps = append(ps, l.paths...)
+		}
+	}
+	return ps
+}
+
+// dryArgs is one valid invocation per write leaf (a leaf missing here fails the test below).
+var dryArgs = map[string][]string{
+	"pr create":          {"P/r", "--from", "feat", "--title", "T"},
+	"pr edit":            {"P/r", "9", "--title", "New"},
+	"pr comment":         {"P/r", "9", "--body", "hello"},
+	"pr comment edit":    {"P/r", "9", "10", "--body", "new"},
+	"pr comment delete":  {"P/r", "9", "10"},
+	"pr thread resolve":  {"P/r", "9", "10"},
+	"pr thread reopen":   {"P/r", "9", "11"},
+	"pr task resolve":    {"P/r", "9", "12"},
+	"pr task reopen":     {"P/r", "9", "13"},
+	"pr reviewer add":    {"P/r", "9", "alice"},
+	"pr reviewer remove": {"P/r", "9", "bob"},
+	"pr approve":         {"P/r", "9"},
+	"pr unapprove":       {"P/r", "9"},
+	"pr needs-work":      {"P/r", "9"},
+	"pr merge":           {"P/r", "9"},
+	"pr decline":         {"P/r", "9"},
+	"api post":           {"/projects/P/repos/r/x", "--body", "{}"},
+	"api put":            {"/projects/P/repos/r/x", "--body", "{}"},
+	"api delete":         {"/projects/P/repos/r/x"},
+}
+
+// Prevents: a write command sending a POST, PUT or DELETE without --apply, or its dry run printing
+// anything but one `would ...` line. Leaves come from the (write) usage lines, not from a list here.
+func TestContractWriteDryRun(t *testing.T) {
+	leaves := writeLeaves(t)
+	if len(leaves) < 15 {
+		t.Fatalf("found only %d (write) leaves: %v", len(leaves), leaves)
+	}
+	kinds := allLeafKinds(t)
+	usage := map[string]string{} // read before the server exists: helpOut blanks the env
+	for _, p := range leaves {
+		usage[p], _ = helpFor(t, p)
+	}
+	srv := newDryServer(t)
+	for _, p := range leaves {
+		args, ok := dryArgs[p]
+		if !ok {
+			t.Errorf("write leaf %q has no entry in dryArgs", p)
+			continue
+		}
+		if !strings.Contains(usage[p], "[--apply]") {
+			t.Errorf("usage line of %q does not show [--apply]", p)
+		}
+		if _, ok := kinds[p]; ok && !inList(kinds[p].boolean, "--apply") {
+			t.Errorf("`bbs %s` has no boolean --apply flag", p)
+		}
+		before := srv.NonGet()
+		out, errOut, err := runChecked(append(strings.Fields(p), args...)...)
+		if exitOf(err) != 0 || !singleLine(out) || !strings.Contains(out, "--apply") || !strings.HasPrefix(out, "would ") {
+			t.Errorf("`bbs %s %s`: exit %d (%v), stdout %q, stderr %q; want exit 0 and one `would ... (add --apply)` line",
+				p, strings.Join(args, " "), exitOf(err), err, out, errOut)
+		}
+		if n := srv.NonGet() - before; n != 0 {
+			t.Errorf("`bbs %s`: dry run sent %d non-GET request(s)", p, n)
+		}
+	}
+}
 
 // Prevents: the long forms (--numbers, --recursive, --long) missing next to -n, -r, -l, or behaving differently.
 func TestLongFlagForms(t *testing.T) {

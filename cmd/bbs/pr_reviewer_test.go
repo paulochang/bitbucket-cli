@@ -38,7 +38,7 @@ func rvOK(name string) seqResp {
 
 func rvRun(sub string, args ...string) (string, error) {
 	var err error
-	out := capture(func() { err = run(append([]string{"pr", "reviewer", sub}, args...)) })
+	out := capture(func() { err = run(append(append([]string{"pr", "reviewer", sub}, args...), "--apply")) })
 	return out, err
 }
 
@@ -78,10 +78,10 @@ func TestPrReviewerAddDecisions(t *testing.T) {
 		name, user, out string
 		posts           int
 	}{
-		{"already, other case", "Bob.Example", "Bob.Example already a reviewer\n", 0},
-		{"already, by slug", "bex", "bex already a reviewer\n", 0},
-		{"already, by name", "bob.example", "bob.example already a reviewer\n", 0},
-		{"author", "ME", "ME is the author\n", 0},
+		{"already, other case", "Bob.Example", "nothing to do: Bob.Example already a reviewer\n", 0},
+		{"already, by slug", "bex", "nothing to do: bex already a reviewer\n", 0},
+		{"already, by name", "bob.example", "nothing to do: bob.example already a reviewer\n", 0},
+		{"author", "ME", "nothing to do: ME is the author\n", 0},
 		{"new", "x", "added x\n", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -90,9 +90,9 @@ func TestPrReviewerAddDecisions(t *testing.T) {
 				"POST " + rvPR + "/participants": {rvOK("x")},
 			})
 			defer done()
-			out, err := rvRun("add", "P/r", "9", c.user)
-			if err != nil || out != c.out || len(rvWrites(*reqs)) != c.posts {
-				t.Fatalf("%q %v %d", out, err, len(rvWrites(*reqs)))
+			out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", c.user, "--apply")
+			if err != nil || out+errOut != c.out || len(rvWrites(*reqs)) != c.posts {
+				t.Fatalf("%q %q %v %d", out, errOut, err, len(rvWrites(*reqs)))
 			}
 		})
 	}
@@ -105,8 +105,8 @@ func TestPrReviewerAddDedupeThroughResponse(t *testing.T) {
 		"POST " + rvPR + "/participants": {{200, `{"user":{"name":"Jo.Doe","slug":"jdoe","active":true},"role":"REVIEWER"}`}},
 	})
 	defer done()
-	out, err := rvRun("add", "P/r", "9", "Jo.Doe", "jdoe")
-	if err != nil || out != "added Jo.Doe\njdoe already a reviewer\n" || len(rvWrites(*reqs)) != 1 {
+	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "Jo.Doe", "jdoe", "--apply")
+	if err != nil || out != "added Jo.Doe\n" || errOut != "nothing to do: jdoe already a reviewer\n" || len(rvWrites(*reqs)) != 1 {
 		t.Fatalf("%q %v", out, err)
 	}
 }
@@ -118,7 +118,7 @@ func TestPrReviewerAddPartialFailure(t *testing.T) {
 			{400, `{"errors":[{"message":"User b is not active"}]}`}, rvOK("c")},
 	})
 	defer done()
-	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "b", "c", "--json")
+	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "b", "c", "--json", "--apply")
 	if out != `[{"role":"REVIEWER","status":"UNAPPROVED","user":{"active":true,"name":"a","slug":"a"}},{"role":"REVIEWER","status":"UNAPPROVED","user":{"active":true,"name":"c","slug":"c"}}]`+"\n" {
 		t.Fatalf("stdout %q", out)
 	}
@@ -181,7 +181,7 @@ func TestPrReviewerJSON(t *testing.T) {
 		"POST " + rvPR + "/participants": {rvOK("a")},
 	})
 	defer done()
-	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "--json")
+	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "--json", "--apply")
 	if err != nil || errOut != "added a\n" {
 		t.Fatalf("%q %v", errOut, err)
 	}
@@ -197,8 +197,8 @@ func TestPrReviewerJSON(t *testing.T) {
 func TestPrReviewerJSONNoopNoReread(t *testing.T) {
 	reqs, done := prSeqServer(t, map[string][]seqResp{"GET " + rvPR: {{200, rvPRBody("me", "a")}}})
 	defer done()
-	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "--json")
-	if err != nil || errOut != "a already a reviewer\n" || ceMethods(*reqs) != "GET" {
+	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "--json", "--apply")
+	if err != nil || errOut != "nothing to do: a already a reviewer\n" || ceMethods(*reqs) != "GET" {
 		t.Fatalf("%q %v %s", errOut, err, ceMethods(*reqs))
 	}
 	if !strings.HasPrefix(out, `[{`) {
@@ -209,7 +209,7 @@ func TestPrReviewerJSONNoopNoReread(t *testing.T) {
 func TestPrReviewerRawNoReviewers(t *testing.T) {
 	_, done := prSeqServer(t, map[string][]seqResp{"GET " + rvPR: {{200, `{"id":9,"author":{"user":{"name":"me"}}}`}}})
 	defer done()
-	out, _, err := runBoth("pr", "reviewer", "remove", "P/r", "9", "a", "--raw")
+	out, _, err := runBoth("pr", "reviewer", "remove", "P/r", "9", "a", "--raw", "--apply")
 	if err != nil || out != "[]\n" {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -221,7 +221,7 @@ func TestPrReviewerJSONRereadFails(t *testing.T) {
 		"POST " + rvPR + "/participants": {rvOK("a")},
 	})
 	defer done()
-	out, _, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "--json")
+	out, _, err := runBoth("pr", "reviewer", "add", "P/r", "9", "a", "--json", "--apply")
 	if out != "" || err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -251,8 +251,8 @@ func TestPrReviewerRemove(t *testing.T) {
 		"DELETE " + rvPR + "/participants/b e": {{204, ``}},
 	})
 	defer done()
-	out, err := rvRun("remove", "P/r", "9", "Bob.Example", "B E")
-	if err != nil || out != "removed Bob.Example\nB E not a reviewer\n" {
+	out, errOut, err := runBoth("pr", "reviewer", "remove", "P/r", "9", "Bob.Example", "B E", "--apply")
+	if err != nil || out != "removed Bob.Example\n" || errOut != "nothing to do: B E not a reviewer\n" {
 		t.Fatalf("%q %v", out, err)
 	}
 	w := rvWrites(*reqs)
@@ -264,8 +264,8 @@ func TestPrReviewerRemove(t *testing.T) {
 func TestPrReviewerRemoveNotReviewer(t *testing.T) {
 	reqs, done := prSeqServer(t, map[string][]seqResp{"GET " + rvPR: {{200, rvPRBody("me", "a")}}})
 	defer done()
-	out, err := rvRun("remove", "P/r", "9", "zed")
-	if err != nil || out != "zed not a reviewer\n" || len(rvWrites(*reqs)) != 0 {
+	out, errOut, err := runBoth("pr", "reviewer", "remove", "P/r", "9", "zed", "--apply")
+	if err != nil || out != "" || errOut != "nothing to do: zed not a reviewer\n" || len(rvWrites(*reqs)) != 0 {
 		t.Fatalf("%q %v", out, err)
 	}
 }
@@ -325,10 +325,11 @@ func TestPrReviewerAddFromPR(t *testing.T) {
 		"POST " + rvPR + "/participants": {rvOK("x"), rvOK("keep"), rvOK("new")},
 	})
 	defer done()
-	out, err := rvRun("add", "P/r", "9", "x", "--from-pr", "#93")
-	want := "added x\nhave already a reviewer\nME is the author\nskipped gone (inactive)\nadded keep\nadded new\n"
-	if err != nil || out != want {
-		t.Fatalf("%q %v", out, err)
+	out, errOut, err := runBoth("pr", "reviewer", "add", "P/r", "9", "x", "--from-pr", "#93", "--apply")
+	want := "added x\nadded keep\nadded new\n"
+	wantErr := "nothing to do: have already a reviewer\nnothing to do: ME is the author\nwarning: skipped gone (inactive)\n"
+	if err != nil || out != want || errOut != wantErr {
+		t.Fatalf("%q %q %v", out, errOut, err)
 	}
 	if w := rvWrites(*reqs); len(w) != 3 {
 		t.Fatalf("%+v", w)
@@ -376,7 +377,7 @@ func TestPrReviewerFromPRUsage(t *testing.T) {
 func rvCreate(args ...string) (string, error) {
 	var err error
 	out := capture(func() {
-		err = run(append([]string{"pr", "create", "P/r", "--from", "f", "--title", "T"}, args...))
+		err = run(append(append([]string{"pr", "create", "P/r", "--from", "f", "--title", "T"}, args...), "--apply"))
 	})
 	return out, err
 }
@@ -424,7 +425,7 @@ func TestPrCreateReviewersFromStderr(t *testing.T) {
 	defer done()
 	var err error
 	_, errOut := captureBoth(func() { _, err = rvCreate("--reviewers-from", "93") })
-	if err != nil || errOut != "skipped Alice.Example (author)\nskipped gone (inactive)\n" {
+	if err != nil || errOut != "warning: skipped Alice.Example (author)\nwarning: skipped gone (inactive)\n" {
 		t.Fatalf("%q %v", errOut, err)
 	}
 }

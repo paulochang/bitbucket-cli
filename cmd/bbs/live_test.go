@@ -248,6 +248,18 @@ func TestLiveGuardDeniesWrites(t *testing.T) {
 	}
 }
 
+func TestLiveAPIGet(t *testing.T) {
+	requireLive(t)
+	out := ok(t, "api", "get", "/application-properties")
+	if !strings.Contains(out, `"version"`) {
+		t.Errorf("api get /application-properties: no version in %q", firstN(out, 200))
+	}
+	r := bbs(t, "api", "get", "https://example.com/rest/x")
+	if r.code != 2 {
+		t.Errorf("an absolute URL must be a usage error, got exit %d", r.code)
+	}
+}
+
 func TestLiveServerInfoAndMe(t *testing.T) {
 	requireLive(t)
 	t.Run("serverinfo", func(t *testing.T) {

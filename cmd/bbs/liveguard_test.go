@@ -18,6 +18,9 @@ var liveDenied = map[string]bool{
 	// pr edit. Like "task", a bare argv token "edit" is refused too (a live
 	// search for the word "edit" would be; the default BBS_LIVE_SEARCH is unaffected).
 	"edit": true,
+	// api post|put|delete. `api get` stays allowed. As with "task", a bare argv
+	// token "post", "put" or "delete" is refused too.
+	"post": true, "put": true, "delete": true,
 }
 
 // liveRefused reports whether the live suite must refuse to run args: any token
@@ -61,6 +64,11 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "list", "-role", "reviewer", "--state", "ALL"}, false},
 		{[]string{"pr", "merge", "P/r", "9"}, true},
 		{[]string{"pr", "comment", "view", "comment"}, true},
+		{[]string{"api", "get", "/projects"}, false},
+		{[]string{"api", "get", "/projects?limit=2", "--max-bytes", "100"}, false},
+		{[]string{"api", "post", "/projects/P/repos/r/x", "--body", "{}"}, true},
+		{[]string{"api", "put", "/projects/P/repos/r/x"}, true},
+		{[]string{"api", "delete", "/projects/P/repos/r/x"}, true},
 	} {
 		if got := liveRefused(c.args); got != c.refused {
 			t.Errorf("%v: refused=%v, want %v", c.args, got, c.refused)

@@ -25,7 +25,7 @@ func cdComment(version, replies int, deletable bool) string {
 
 func cdRun(args ...string) (string, error) {
 	var err error
-	out := capture(func() { err = run(append([]string{"pr", "comment", "delete"}, args...)) })
+	out := capture(func() { err = run(append(append([]string{"pr", "comment", "delete"}, args...), "--apply")) })
 	return out, err
 }
 

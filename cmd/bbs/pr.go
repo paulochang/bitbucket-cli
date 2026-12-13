@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,19 +23,19 @@ pr diff [PROJ/repo] ID [--path P] [--context N (default 3)] [--stat]   unified d
 pr changes [PROJ/repo] ID [--limit N] [--start N]   TYPE PATH (MOVE b (from a)); default all
 pr comments [PROJ/repo] ID [--all] [--limit N]   always fetches all activities; --limit N caps root threads (default all, hint "(more: N threads, --limit 0)"); threads: #id author date [path:line] [TASK OPEN|RESOLVED]: text; --all adds approvals etc.
 pr commits [PROJ/repo] ID [--limit N] [--start N]   default all; HASH, DATE, AUTHOR, MESSAGE
-pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft]   (write)
-pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)", or "#N unchanged" without a request; reviewers: use pr reviewer   (write)
-pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json   (write)
+pr create [PROJ/repo] --from BRANCH --title T [--to BRANCH] [--description D | --description-file PATH|-] [--reviewer USER]... [--reviewers-from ID] [--draft] [--apply]   (write)
+pr edit [PROJ/repo] ID [--title T] [--description D | --description-file PATH|-] [--to BRANCH] [--draft | --ready] [--apply]   change the title, description, target branch or draft state (version read first); every other field, reviewers included, is sent back as read; prints "edited #N (version V)"; "#N unchanged" is a nothing-to-do (stderr); reviewers: use pr reviewer   (write)
+pr comment [PROJ/repo] ID (--body B | --body-file PATH|-) [--file PATH --line N [--line-type ADDED|REMOVED|CONTEXT]] [--reply ID [--reopen]] [--task] [--apply]   --reopen: a resolved thread rejects replies, so reopen it, reply, resolve it again (the resolver becomes the token's user); step lines go to stderr under --json; if the comment landed but re-resolving the thread failed, the error says so and gives the pr thread resolve command to run: do not retry   (write)
 pr comment view [PROJ/repo] ID COMMENT_ID   key: value lines (id author date version [root] thread-resolved [resolver resolved] editable [severity state task-resolver]), blank line, text; root = id of the thread's root comment, omitted for a root; --json adds root the same way
-pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
-pr comment delete [PROJ/repo] ID COMMENT_ID   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
-pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id", or "#id already open|resolved" without a request; refuses a task and a reply (pass the root id)   (write)
-pr task reopen|resolve [PROJ/repo] ID TASK_ID   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id", or "#id already open|resolved" without a request; refuses a comment that is not a task (use pr thread)   (write)
-pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users); prints "added USER", or "USER already a reviewer" / "USER is the author" without a request; one failing user doesn't stop the rest (exit 1 at the end)   (write)
-pr reviewer remove [PROJ/repo] ID USER...   prints "removed USER", or "USER not a reviewer" without a request; the user stays a participant   (write)
-pr approve|unapprove|needs-work [PROJ/repo] ID   (write)
-pr merge [PROJ/repo] ID [--strategy ID] [--message M]   (write)
-pr decline [PROJ/repo] ID                (write)`, run: prMain})
+pr comment edit [PROJ/repo] ID COMMENT_ID (--body B | --body-file PATH|-) [--reopen] [--apply]   edit your own comment (version read first); prints "edited #id (version N)"; refused when it is not yours or its thread is resolved, unless --reopen reopens the thread and resolves it again afterwards (the resolver becomes the token's user); a stale version is "changed since it was read; run again"   (write)
+pr comment delete [PROJ/repo] ID COMMENT_ID [--apply]   delete a comment or task (version read first); prints "deleted #id"; refused when it has replies or you may not delete it   (write)
+pr thread reopen|resolve [PROJ/repo] ID ROOT_COMMENT_ID [--apply]   reopen or resolve a comment thread by its root comment (version read first); prints "reopened #id" / "resolved #id"; "#id already open|resolved" is a nothing-to-do; refuses a task and a reply (pass the root id)   (write)
+pr task reopen|resolve [PROJ/repo] ID TASK_ID [--apply]   reopen or resolve a task (a comment with severity BLOCKER; version read first); prints "reopened task #id" / "resolved task #id"; "#id already open|resolved" is a nothing-to-do; refuses a comment that is not a task (use pr thread)   (write)
+pr reviewer add [PROJ/repo] ID [USER]... [--from-pr ID] [--apply]   add reviewers (no PR version needed); --from-pr copies PR ID's reviewers in the same repo (skips the author and inactive users, with a warning); prints "added USER"; "USER already a reviewer" / "USER is the author" are nothing-to-do; one failing user doesn't stop the rest (exit 1 at the end)   (write)
+pr reviewer remove [PROJ/repo] ID USER... [--apply]   prints "removed USER"; "USER not a reviewer" is a nothing-to-do; the user stays a participant   (write)
+pr approve|unapprove|needs-work [PROJ/repo] ID... [--apply]   one or more PR ids (a first word with "/" is the repo); one failing id does not stop the rest (exit 1 at the end)   (write)
+pr merge [PROJ/repo] ID... [--strategy ID] [--message M] [--apply]   a PR already MERGED is a nothing-to-do; --strategy and --message can't be empty   (write)
+pr decline [PROJ/repo] ID... [--apply]   a PR already DECLINED is a nothing-to-do   (write)`, run: prMain})
 }
 
 func prMain(args []string) error {
@@ -791,6 +792,7 @@ func prBranch(b string) string {
 
 func prCreate(args []string) error {
 	fs, c := newFlags("pr create")
+	applyFlag(fs, c)
 	from := fs.String("from", "", "source branch")
 	to := fs.String("to", "", "target branch (default: repo default branch)")
 	title := fs.String("title", "", "title")
@@ -873,6 +875,15 @@ func prCreate(args []string) error {
 		}
 		body["reviewers"] = rs
 	}
+	if !c.apply {
+		what := "create PR in " + proj + "/" + slug + ": " + strings.TrimPrefix(*from, "refs/heads/") + " -> " + strings.TrimPrefix(*to, "refs/heads/")
+		if n := len(cands); n == 1 {
+			what += ", 1 reviewer"
+		} else if n > 1 {
+			what += fmt.Sprintf(", %d reviewers", n)
+		}
+		return c.would(what)
+	}
 	var out map[string]any
 	if err := cl.Post(base+"/pull-requests", body, &out); err != nil {
 		return err
@@ -889,6 +900,7 @@ func prCreate(args []string) error {
 // name only), plus toRef/draft only when asked; it is skipped when nothing differs.
 func prEdit(args []string) error {
 	fs, c := newFlags("pr edit")
+	applyFlag(fs, c)
 	title := fs.String("title", "", "new title")
 	desc := fs.String("description", "", "new description")
 	descFile := fs.String("description-file", "", "read the description from a file (- for stdin)")
@@ -941,28 +953,31 @@ func prEdit(args []string) error {
 		}
 	}
 	body["reviewers"] = rs
-	changed := false
+	var fields []string
 	if titleSet && *title != str2(pr, "title") {
 		body["title"] = *title
-		changed = true
+		fields = append(fields, "title")
 	}
 	if description != "" && description != str2(pr, "description") {
 		body["description"] = description
-		changed = true
+		fields = append(fields, "description")
 	}
 	if *to != "" && prBranch(*to) != str(prMap(pr, "toRef"), "id") {
 		rp := prMap(prMap(pr, "toRef"), "repository")
 		body["toRef"] = map[string]any{"id": prBranch(*to), "repository": map[string]any{
 			"slug": str(rp, "slug"), "project": map[string]any{"key": str(rp, "project", "key")}}}
-		changed = true
+		fields = append(fields, "target branch")
 	}
 	cur, _ := pr["draft"].(bool)
 	if (*draft && !cur) || (*ready && cur) {
 		body["draft"] = *draft
-		changed = true
+		fields = append(fields, "draft state")
 	}
-	if !changed {
-		return prDone(c, "#"+id+" unchanged", pr)
+	if len(fields) == 0 {
+		return prNoop(c, "#"+id+" unchanged", pr)
+	}
+	if !c.apply {
+		return c.would("edit #" + id + ": " + joinSteps(fields))
 	}
 	var out map[string]any
 	if err := cl.Put(base, body, &out); err != nil {
@@ -1002,10 +1017,10 @@ func prDropCopied(cands []prCand, me string) []prCand {
 		switch {
 		case cd.copied == nil:
 		case strings.EqualFold(cd.name, me) || strings.EqualFold(str(cd.copied, "slug"), me):
-			fmt.Fprintln(os.Stderr, "skipped "+cd.name+" (author)")
+			warn("skipped " + cd.name + " (author)")
 			continue
 		case cd.copied["active"] == false:
-			fmt.Fprintln(os.Stderr, "skipped "+cd.name+" (inactive)")
+			warn("skipped " + cd.name + " (inactive)")
 			continue
 		}
 		out = append(out, cd)
@@ -1015,6 +1030,7 @@ func prDropCopied(cands []prCand, me string) []prCand {
 
 func prComment(args []string) error {
 	fs, c := newFlags("pr comment")
+	applyFlag(fs, c)
 	text := fs.String("body", "", "comment text")
 	textFile := fs.String("body-file", "", "read the comment text from a file (- for stdin)")
 	file := fs.String("file", "", "file path for an inline comment")
@@ -1072,6 +1088,9 @@ func prComment(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !c.apply {
+		return prCommentDryRun(c, cl, base, comment, *reply, *task, *reopen, *file, *line)
+	}
 	var out map[string]any
 	post := func() error {
 		err := cl.Post(base+"/comments", body, &out)
@@ -1081,7 +1100,7 @@ func prComment(args []string) error {
 		return err
 	}
 	if *reopen {
-		err = withThreadOpen(cl, c, base, strconv.Itoa(*reply), post)
+		err = withThreadOpen(cl, c, base, strconv.Itoa(*reply), post, func() string { return "commented #" + str(out, "id") })
 	} else {
 		err = post()
 	}
@@ -1091,6 +1110,58 @@ func prComment(args []string) error {
 		}
 	}
 	return err
+}
+
+// prCommentDryRun is the dry run of pr comment: the one read --reopen needs
+// (is the thread resolved?) and a single `would` line naming every step.
+func prCommentDryRun(c *common, cl *client.Client, base, text string, reply int, task, reopen bool, file string, line int) error {
+	_, id := prRepoID(base)
+	var steps []string
+	rid := ""
+	if reopen {
+		root, err := prCommentRoot(cl, base, strconv.Itoa(reply))
+		if err != nil {
+			return err
+		}
+		if resolved, _ := root["threadResolved"].(bool); resolved {
+			rid = str(root, "id")
+			steps = append(steps, "reopen #"+rid)
+		}
+	}
+	what := "comment on #" + id
+	switch {
+	case reply > 0 && task:
+		what = "reply to #" + strconv.Itoa(reply) + " with a task on #" + id
+	case reply > 0:
+		what = "reply to #" + strconv.Itoa(reply) + " on #" + id
+	case task:
+		what = "add a task on #" + id
+	}
+	if file != "" {
+		what += " at " + file + ":" + strconv.Itoa(line)
+	}
+	steps = append(steps, what+": "+chars(text))
+	if rid != "" {
+		steps = append(steps, "resolve #"+rid+" again")
+	}
+	return c.would(joinSteps(steps))
+}
+
+var prBaseRe = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$`)
+
+// prRepoID returns "PROJ/repo" and the PR id of a PR base path.
+func prRepoID(base string) (spec, id string) {
+	m := prBaseRe.FindStringSubmatch(base)
+	if m == nil {
+		return "", base[strings.LastIndex(base, "/")+1:]
+	}
+	unesc := func(s string) string {
+		if u, err := url.PathUnescape(s); err == nil {
+			return u
+		}
+		return s
+	}
+	return unesc(m[1]) + "/" + unesc(m[2]), m[3]
 }
 
 // prDiagnoseResolved explains a 400 on a write into the thread of comment cid:
@@ -1188,7 +1259,11 @@ func prThreadFlip(cl *client.Client, base, rid string, want bool, cm map[string]
 // version of the root prCommentRoot returned; the final resolve re-reads the
 // root, since the edit of a root bumps its version. If the reopen fails, fn is
 // not run. Resolving again records the token's user as the resolver.
-func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() error) error {
+//
+// When fn succeeded and only resolving again failed, the write has landed: the
+// error then says so (landed names it, e.g. "commented #12"), warns against a
+// retry and gives the command that resolves the thread.
+func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() error, landed func() string) error {
 	root, err := prCommentRoot(cl, base, cid)
 	if err != nil {
 		return err
@@ -1205,6 +1280,14 @@ func withThreadOpen(cl *client.Client, c *common, base, cid string, fn func() er
 	rerr := prThreadFlip(cl, base, rid, true, nil)
 	if rerr == nil {
 		prStep(c, "resolved #"+rid)
+	}
+	if ferr == nil && rerr != nil {
+		spec, id := prRepoID(base)
+		if spec != "" {
+			spec += " "
+		}
+		return prWrapErr(fmt.Sprintf("%s, but resolving thread #%s again failed: %v; do not retry, run bbs pr thread resolve %s%s %s --apply",
+			landed(), rid, rerr, spec, id, rid), rerr)
 	}
 	return errors.Join(ferr, rerr)
 }
@@ -1360,6 +1443,7 @@ func prCommentView(args []string) error {
 // "not yours" and "thread resolved" can then fail before anything is sent.
 func prCommentEdit(args []string) error {
 	fs, c := newFlags("pr comment edit")
+	applyFlag(fs, c)
 	text := fs.String("body", "", "the new comment text")
 	textFile := fs.String("body-file", "", "read the new text from a file (- for stdin)")
 	reopen := fs.Bool("reopen", false, "reopen a resolved thread, edit, then resolve it again")
@@ -1367,7 +1451,7 @@ func prCommentEdit(args []string) error {
 	if err != nil {
 		return err
 	}
-	base, _, cid, err := prWhich2(pos)
+	base, prid, cid, err := prWhich2(pos)
 	if err != nil {
 		return err
 	}
@@ -1408,6 +1492,23 @@ func prCommentEdit(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !c.apply {
+		var steps []string
+		rid := ""
+		if resolved, _ := cm["threadResolved"].(bool); resolved && *reopen {
+			root, err := prCommentRoot(cl, base, cid)
+			if err != nil {
+				return err
+			}
+			rid = str(root, "id")
+			steps = append(steps, "reopen #"+rid)
+		}
+		steps = append(steps, "edit #"+cid+" on #"+prid+": "+chars(body))
+		if rid != "" {
+			steps = append(steps, "resolve #"+rid+" again")
+		}
+		return c.would(joinSteps(steps))
+	}
 	if resolved, _ := cm["threadResolved"].(bool); resolved && *reopen {
 		err = withThreadOpen(cl, c, base, cid, func() error {
 			cm, err := get() // the version after the reopen
@@ -1415,7 +1516,7 @@ func prCommentEdit(args []string) error {
 				return err
 			}
 			return put(cm)
-		})
+		}, func() string { return "edited #" + cid })
 	} else {
 		err = put(cm)
 	}
@@ -1434,11 +1535,12 @@ func prCommentEdit(args []string) error {
 // thread is not refused here; whatever the server answers is shown.
 func prCommentDelete(args []string) error {
 	fs, c := newFlags("pr comment delete")
+	applyFlag(fs, c)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	base, _, cid, err := prWhich2(pos)
+	base, prid, cid, err := prWhich2(pos)
 	if err != nil {
 		return err
 	}
@@ -1464,6 +1566,9 @@ func prCommentDelete(args []string) error {
 	if !ok {
 		return fmt.Errorf("comment #%s has no version in the server's answer; can't delete it safely", cid)
 	}
+	if !c.apply {
+		return c.would("delete #" + cid + " on #" + prid)
+	}
 	err = cl.Delete(base+"/comments/"+cid, url.Values{"version": {strconv.FormatFloat(v, 'f', -1, 64)}}, nil)
 	if err = prMapWriteErr(err, cid, "can't delete #"+cid); err != nil {
 		return err
@@ -1475,6 +1580,7 @@ func prCommentDelete(args []string) error {
 type prSetSpec struct {
 	group, verb, past, state string // "pr thread", "reopen", "reopened", "open"
 	label                    string // before the id in the done line: "#" or "task #"
+	noun                     string // "thread" or "task", for the dry-run line
 	// refuse reports what makes the comment cm the wrong kind, before any PUT.
 	refuse func(cl *client.Client, base, cid string, cm map[string]any) error
 	// inState reports whether cm already is in the wanted state (no PUT then).
@@ -1489,11 +1595,12 @@ type prSetSpec struct {
 // the unchanged comment), and otherwise PUTs through s.put.
 func prSetState(s prSetSpec, args []string) error {
 	fs, c := newFlags(s.group + " " + s.verb)
+	applyFlag(fs, c)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	base, _, cid, err := prWhich2(pos)
+	base, prid, cid, err := prWhich2(pos)
 	if err != nil {
 		return err
 	}
@@ -1512,7 +1619,10 @@ func prSetState(s prSetSpec, args []string) error {
 		return err
 	}
 	if s.inState(cm) {
-		return prDone(c, "#"+cid+" already "+s.state, cm)
+		return prNoop(c, "#"+cid+" already "+s.state, cm)
+	}
+	if !c.apply {
+		return c.would(s.verb + " " + s.noun + " #" + cid + " on #" + prid)
 	}
 	var out map[string]any
 	if err := s.put(cl, base, cid, cm, &out); err != nil {
@@ -1526,7 +1636,7 @@ func prSetState(s prSetSpec, args []string) error {
 // reply (its thread's state sits on the root) are refused. The PUT carries the
 // root's version, which resolving does not bump.
 func prThreadSet(args []string, want bool) error {
-	s := prSetSpec{group: "pr thread", verb: "reopen", past: "reopened", state: "open", label: "#"}
+	s := prSetSpec{group: "pr thread", verb: "reopen", past: "reopened", state: "open", label: "#", noun: "thread"}
 	if want {
 		s.verb, s.past, s.state = "resolve", "resolved", "resolved"
 	}
@@ -1558,7 +1668,7 @@ func prThreadSet(args []string, want bool) error {
 // when it is one; whether that blocks a task is not documented, so it is not
 // checked up front.
 func prTaskSet(args []string, want string) error {
-	s := prSetSpec{group: "pr task", verb: "reopen", past: "reopened", state: "open", label: "task #"}
+	s := prSetSpec{group: "pr task", verb: "reopen", past: "reopened", state: "open", label: "task #", noun: "task"}
 	if want == "RESOLVED" {
 		s.verb, s.past, s.state = "resolve", "resolved", "resolved"
 	}
@@ -1616,13 +1726,68 @@ func prMapWriteErr(err error, cid, forbidden string) error {
 	return err
 }
 
+// prBatch parses `[PROJ/repo] ID...` for the commands that take several PRs: a
+// first positional containing "/" is the repo (it must be a PROJ/repo spec), and
+// everything after it must be a PR id, so a typo can never be taken for a repo.
+// Without a repo the ids are all of the positionals and the repo comes from git.
+// It returns the repo's base path and the canonical ids; no request is made.
+func prBatch(pos []string) (base string, ids []string, err error) {
+	repoSpec, rest := "", pos
+	if len(pos) > 0 && strings.Contains(pos[0], "/") {
+		if !isRepoSpec(pos[0]) {
+			return "", nil, usageError(fmt.Sprintf("%q is not a PROJ/repo spec", pos[0]))
+		}
+		repoSpec, rest = pos[0], pos[1:]
+	}
+	if len(rest) == 0 {
+		return "", nil, usageError("expected at least one PR ID")
+	}
+	for _, r := range rest {
+		id, err := prID(r, "PR ID")
+		if err != nil {
+			return "", nil, err
+		}
+		ids = append(ids, id)
+	}
+	if repoSpec != "" {
+		i := strings.Index(repoSpec, "/")
+		return repo{repoSpec[:i], repoSpec[i+1:]}.base(), ids, nil
+	}
+	proj, slug, _, err := inferRepo(nil)
+	if err != nil {
+		return "", nil, err
+	}
+	return repo{proj, slug}.base(), ids, nil
+}
+
+// prEach runs fn for every id in turn. A failure does not stop the rest: with
+// several ids each one prints `error: #N: ...` on stderr, and the run ends with
+// an error (exit 1) counting them. A single id returns its error as it is.
+func prEach(ids []string, fn func(id string) error) error {
+	var errs []error
+	for _, id := range ids {
+		if err := fn(id); err != nil {
+			if len(ids) == 1 {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "error: #%s: %v\n", id, err)
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return prWrapErr(fmt.Sprintf("%d of %d failed", len(errs), len(ids)), errors.Join(errs...))
+	}
+	return nil
+}
+
 func prReview(name, status, past string, args []string) error {
 	fs, c := newFlags("pr " + name)
+	applyFlag(fs, c)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	base, id, err := prWhich(pos)
+	repoBase, ids, err := prBatch(pos)
 	if err != nil {
 		return err
 	}
@@ -1636,11 +1801,20 @@ func prReview(name, status, past string, args []string) error {
 	}
 	user, slug := str(u, "name"), str(u, "slug")
 	body := map[string]any{"user": map[string]any{"name": user}, "approved": status == "APPROVED", "status": status}
-	var out map[string]any
-	if err := cl.Put(base+"/participants/"+url.PathEscape(slug), body, &out); err != nil {
-		return err
+	would := name + " #"
+	if name == "needs-work" {
+		would = "mark needs-work on #"
 	}
-	return prDone(c, past+" #"+id, out)
+	return prEach(ids, func(id string) error {
+		if !c.apply {
+			return c.would(would + id)
+		}
+		var out map[string]any
+		if err := cl.Put(repoBase+"/pull-requests/"+id+"/participants/"+url.PathEscape(slug), body, &out); err != nil {
+			return err
+		}
+		return prDone(c, past+" #"+id, out)
+	})
 }
 
 // ---- reviewers ----
@@ -1722,6 +1896,7 @@ func prReviewerSet(args []string, add bool) error {
 		group = "pr reviewer add"
 	}
 	fs, c := newFlags(group)
+	applyFlag(fs, c)
 	var fromPR *string
 	if add {
 		fromPR = fs.String("from-pr", "", "copy this PR's reviewers (same repo)")
@@ -1781,19 +1956,22 @@ func prReviewerSet(args []string, add bool) error {
 	author := map[string]any{"name": str(pr, "author", "user", "name"), "slug": str(pr, "author", "user", "slug")}
 	var errs []error
 	var fails []string
+	var planned []string // users a dry run would add or remove
 	wrote := false
 	for _, cd := range cands {
 		u := cd.name
 		found := prFindUser(revs, u)
 		switch {
 		case add && found != nil:
-			prStep(c, u+" already a reviewer")
+			prNoop(c, u+" already a reviewer", nil)
 		case add && prFindUser([]map[string]any{author}, u) != nil:
-			prStep(c, u+" is the author")
+			prNoop(c, u+" is the author", nil)
 		case !add && found == nil:
-			prStep(c, u+" not a reviewer")
+			prNoop(c, u+" not a reviewer", nil)
 		case add && cd.copied != nil && cd.copied["active"] == false:
-			prStep(c, "skipped "+u+" (inactive)")
+			warn("skipped " + u + " (inactive)")
+		case !c.apply:
+			planned = append(planned, u)
 		case add:
 			wrote = true
 			var out map[string]any
@@ -1829,6 +2007,17 @@ func prReviewerSet(args []string, add bool) error {
 			prStep(c, "removed "+u)
 		}
 	}
+	if len(planned) > 0 {
+		verb, prep := "remove", "from"
+		if add {
+			verb, prep = "add", "to"
+		}
+		noun := "reviewers"
+		if len(planned) == 1 {
+			noun = "reviewer"
+		}
+		return c.would(verb + " " + noun + " " + strings.Join(planned, ", ") + " " + prep + " #" + id)
+	}
 	var rerr error
 	if c.json {
 		after := pr
@@ -1856,32 +2045,44 @@ func prReviewerSet(args []string, add bool) error {
 	return rerr
 }
 
-// prVersion fetches the PR's current version for optimistic locking.
-func prVersion(cl *client.Client, base string) (string, error) {
+// prGet reads a PR (its version and state decide a merge or decline).
+func prGet(cl *client.Client, base string) (map[string]any, error) {
 	var pr map[string]any
 	if err := cl.Get(base, nil, &pr); err != nil {
-		return "", err
+		return nil, err
 	}
-	return str(pr, "version"), nil
+	return pr, nil
+}
+
+// prFlagSet reports whether the flag --name was given on the command line, even with an empty value.
+func prFlagSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
 }
 
 func prMerge(args []string) error {
 	fs, c := newFlags("pr merge")
+	applyFlag(fs, c)
 	strategy := fs.String("strategy", "", "merge strategy ID (e.g. squash, no-ff)")
 	msg := fs.String("message", "", "merge commit message")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	base, id, err := prWhich(pos)
+	for _, f := range []struct {
+		name string
+		val  *string
+	}{{"strategy", strategy}, {"message", msg}} {
+		if prFlagSet(fs, f.name) && *f.val == "" {
+			return usageError("--" + f.name + " can't be empty")
+		}
+	}
+	repoBase, ids, err := prBatch(pos)
 	if err != nil {
 		return err
 	}
 	cl, err := c.client()
-	if err != nil {
-		return err
-	}
-	ver, err := prVersion(cl, base)
 	if err != nil {
 		return err
 	}
@@ -1892,20 +2093,41 @@ func prMerge(args []string) error {
 	if *msg != "" {
 		body["message"] = *msg
 	}
-	var out map[string]any
-	if err := cl.Do("POST", base+"/merge", url.Values{"version": {ver}}, body, &out); err != nil {
-		return err
-	}
-	return prDone(c, "merged #"+id, out)
+	return prEach(ids, func(id string) error {
+		base := repoBase + "/pull-requests/" + id
+		pr, err := prGet(cl, base)
+		if err != nil {
+			return err
+		}
+		switch str(pr, "state") {
+		case "MERGED":
+			return prNoop(c, "#"+id+" already merged", pr)
+		case "DECLINED":
+			return fmt.Errorf("#%s is declined; cannot merge", id)
+		}
+		if !c.apply {
+			what := "merge #" + id + " into " + prRef(pr, "toRef")
+			if *strategy != "" {
+				what += " (" + *strategy + ")"
+			}
+			return c.would(what)
+		}
+		var out map[string]any
+		if err := cl.Do("POST", base+"/merge", url.Values{"version": {str(pr, "version")}}, body, &out); err != nil {
+			return err
+		}
+		return prDone(c, "merged #"+id, out)
+	})
 }
 
 func prDecline(args []string) error {
 	fs, c := newFlags("pr decline")
+	applyFlag(fs, c)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	base, id, err := prWhich(pos)
+	repoBase, ids, err := prBatch(pos)
 	if err != nil {
 		return err
 	}
@@ -1913,13 +2135,25 @@ func prDecline(args []string) error {
 	if err != nil {
 		return err
 	}
-	ver, err := prVersion(cl, base)
-	if err != nil {
-		return err
-	}
-	var out map[string]any
-	if err := cl.Do("POST", base+"/decline", url.Values{"version": {ver}}, map[string]any{}, &out); err != nil {
-		return err
-	}
-	return prDone(c, "declined #"+id, out)
+	return prEach(ids, func(id string) error {
+		base := repoBase + "/pull-requests/" + id
+		pr, err := prGet(cl, base)
+		if err != nil {
+			return err
+		}
+		switch str(pr, "state") {
+		case "DECLINED":
+			return prNoop(c, "#"+id+" already declined", pr)
+		case "MERGED":
+			return fmt.Errorf("#%s is merged; cannot decline", id)
+		}
+		if !c.apply {
+			return c.would("decline #" + id)
+		}
+		var out map[string]any
+		if err := cl.Do("POST", base+"/decline", url.Values{"version": {str(pr, "version")}}, map[string]any{}, &out); err != nil {
+			return err
+		}
+		return prDone(c, "declined #"+id, out)
+	})
 }

@@ -205,7 +205,7 @@ func TestPrCreate(t *testing.T) {
 	})
 	defer done()
 	out := capture(func() {
-		if err := prCreate([]string{"P/r", "--from", "feature/x", "--title", "T", "--reviewer", "a", "--reviewer", "b", "--draft"}); err != nil {
+		if err := prCreate([]string{"P/r", "--from", "feature/x", "--title", "T", "--reviewer", "a", "--reviewer", "b", "--draft", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -217,7 +217,7 @@ func TestPrCreate(t *testing.T) {
 		b["draft"] != true || len(b["reviewers"].([]any)) != 2 || b["title"] != "T" {
 		t.Fatal(b)
 	}
-	if err := prCreate([]string{"P/r", "--title", "T"}); err == nil {
+	if err := prCreate([]string{"P/r", "--title", "T", "--apply"}); err == nil {
 		t.Fatal("--from required")
 	}
 }
@@ -226,7 +226,7 @@ func TestPrComment(t *testing.T) {
 	reqs, done := prServer(t, map[string]string{"POST " + prPath + "/9/comments": `{"id":345}`})
 	defer done()
 	out := capture(func() {
-		if err := prComment([]string{"P/r", "9", "--body", "x", "--file", "a.go", "--line", "5", "--line-type", "removed", "--reply", "7", "--task"}); err != nil {
+		if err := prComment([]string{"P/r", "9", "--body", "x", "--file", "a.go", "--line", "5", "--line-type", "removed", "--reply", "7", "--task", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -238,7 +238,7 @@ func TestPrComment(t *testing.T) {
 	if b["severity"] != "BLOCKER" || b["parent"].(map[string]any)["id"] != float64(7) || an["lineType"] != "REMOVED" || an["fileType"] != "FROM" || an["line"] != float64(5) {
 		t.Fatal(b)
 	}
-	if err := prComment([]string{"P/r", "9", "--body", "x", "--file", "a.go"}); err == nil {
+	if err := prComment([]string{"P/r", "9", "--body", "x", "--file", "a.go", "--apply"}); err == nil {
 		t.Fatal("--file needs --line")
 	}
 }
@@ -253,7 +253,7 @@ func TestPrReviewMergeDecline(t *testing.T) {
 	})
 	defer done()
 	if out := capture(func() {
-		if err := prReview("needs-work", "NEEDS_WORK", "needs-work", []string{"P/r", "9"}); err != nil {
+		if err := prReview("needs-work", "NEEDS_WORK", "needs-work", []string{"P/r", "9", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	}); out != "needs-work #9\n" {
@@ -263,7 +263,7 @@ func TestPrReviewMergeDecline(t *testing.T) {
 		t.Fatal(b)
 	}
 	if out := capture(func() {
-		if err := prMerge([]string{"P/r", "9", "--strategy", "squash", "--message", "m"}); err != nil {
+		if err := prMerge([]string{"P/r", "9", "--strategy", "squash", "--message", "m", "--apply"}); err != nil {
 			t.Fatal(err)
 		}
 	}); out != "merged #9\n" {
@@ -273,7 +273,7 @@ func TestPrReviewMergeDecline(t *testing.T) {
 	if m.query != "version=4" || prBody(t, m)["strategyId"] != "squash" || prBody(t, m)["message"] != "m" {
 		t.Fatal(m)
 	}
-	if out := capture(func() { prDecline([]string{"P/r", "9"}) }); out != "declined #9\n" {
+	if out := capture(func() { prDecline([]string{"P/r", "9", "--apply"}) }); out != "declined #9\n" {
 		t.Fatalf("%q", out)
 	}
 	if d := find(*reqs, "POST", prPath+"/9/decline"); d.query != "version=4" {
@@ -475,13 +475,13 @@ func TestPrBodyFiles(t *testing.T) {
 	if err := os.WriteFile(f, []byte(special+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := prComment([]string{"P/r", "9", "--body-file", f}); err != nil {
+	if err := prComment([]string{"P/r", "9", "--body-file", f, "--apply"}); err != nil {
 		t.Fatal(err)
 	}
 	if b := prBody(t, find(*reqs, "POST", prPath+"/9/comments")); b["text"] != special {
 		t.Fatal(b)
 	}
-	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description-file", f}); err != nil {
+	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description-file", f, "--apply"}); err != nil {
 		t.Fatal(err)
 	}
 	if b := prBody(t, find(*reqs, "POST", prPath)); b["description"] != special {
@@ -489,18 +489,18 @@ func TestPrBodyFiles(t *testing.T) {
 	}
 	// --body-file - reads stdin.
 	stdinFrom(t, "from stdin\n")
-	if err := prComment([]string{"P/r", "9", "--body-file", "-"}); err != nil {
+	if err := prComment([]string{"P/r", "9", "--body-file", "-", "--apply"}); err != nil {
 		t.Fatal(err)
 	}
 	// Usage errors name the flags.
-	err := prComment([]string{"P/r", "9"})
+	err := prComment([]string{"P/r", "9", "--apply"})
 	if !errors.As(err, new(usageError)) || err.Error() != "pr comment needs --body or --body-file" {
 		t.Fatal(err)
 	}
-	if err := prComment([]string{"P/r", "9", "--body", "a", "--body-file", f}); !errors.As(err, new(usageError)) {
+	if err := prComment([]string{"P/r", "9", "--body", "a", "--body-file", f, "--apply"}); !errors.As(err, new(usageError)) {
 		t.Fatal(err)
 	}
-	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description", "a", "--description-file", f}); !errors.As(err, new(usageError)) {
+	if err := prCreate([]string{"P/r", "--from", "x", "--title", "T", "--description", "a", "--description-file", f, "--apply"}); !errors.As(err, new(usageError)) {
 		t.Fatal(err)
 	}
 }

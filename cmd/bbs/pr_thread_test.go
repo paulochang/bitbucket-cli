@@ -21,7 +21,7 @@ func thRoot(resolved bool) string {
 
 func thRun(sub string, args ...string) (string, error) {
 	var err error
-	out := capture(func() { err = run(append([]string{"pr", "thread", sub}, args...)) })
+	out := capture(func() { err = run(append(append([]string{"pr", "thread", sub}, args...), "--apply")) })
 	return out, err
 }
 
@@ -101,15 +101,15 @@ func TestPrThreadNoop(t *testing.T) {
 		resolved bool
 		out      string
 	}{
-		{"resolve", true, "#10 already resolved\n"},
-		{"reopen", false, "#10 already open\n"},
+		{"resolve", true, "nothing to do: #10 already resolved\n"},
+		{"reopen", false, "nothing to do: #10 already open\n"},
 	} {
 		t.Run(c.sub, func(t *testing.T) {
 			reqs, done := prSeqServer(t, thRoutes(c.resolved, seqResp{200, `{}`}))
 			defer done()
-			out, err := thRun(c.sub, "P/r", "9", "10")
-			if err != nil || out != c.out {
-				t.Fatalf("%q %v", out, err)
+			out, errOut, err := runBoth("pr", "thread", c.sub, "P/r", "9", "10", "--apply")
+			if err != nil || out != "" || errOut != c.out {
+				t.Fatalf("%q %q %v", out, errOut, err)
 			}
 			if find(*reqs, "PUT", thCm) != nil {
 				t.Fatal("PUT sent")
