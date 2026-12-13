@@ -51,6 +51,9 @@ type Error struct {
 	TokenFrom string
 	// Redirect is a 3xx response's target without query or fragment ("" = no Location header).
 	Redirect string
+	// User is set on a JSON-less 401/403 to a write when the token works (a GET
+	// answered with X-AUSERNAME): the token is valid, the action is not permitted.
+	User string
 }
 
 var (
@@ -108,6 +111,9 @@ func (e *Error) Error() string {
 	parts := e.Messages
 	if len(parts) == 0 && e.Status == 404 && e.Path != "" && strings.Contains(e.Raw, "<") {
 		return "bitbucket: HTTP 404: " + notFound(e.Path)
+	}
+	if len(parts) == 0 && e.User != "" {
+		return fmt.Sprintf("bitbucket: HTTP %d: forbidden: the token for %s lacks permission for this (repo admin?)", e.Status, e.User)
 	}
 	if len(parts) == 0 && e.Status == 401 {
 		return "bitbucket: HTTP 401: token rejected (expired or revoked?)" + e.tokenSource() + " — create a new one under Profile → Manage account → HTTP access tokens"
@@ -367,6 +373,14 @@ func (c *Client) send(req *http.Request, accept string) ([]byte, error) {
 		err.TokenFrom = c.TokenFrom
 		if resp.StatusCode < 400 {
 			err.Redirect = redirectTarget(req, resp)
+		}
+		if (resp.StatusCode == 401 || resp.StatusCode == 403) && len(err.Messages) == 0 && req.Method != "GET" && req.Method != "HEAD" {
+			// The proxy strips the server's message, so tell a token that lacks
+			// permission from one that fails: the GET probe says whether it works.
+			if c.username == "" {
+				c.request("GET", API+"/application-properties", nil, nil, false, "application/json", false)
+			}
+			err.User = c.username
 		}
 		return nil, err
 	}

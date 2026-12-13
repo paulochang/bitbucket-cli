@@ -13,6 +13,7 @@
 - `pr comments` shows reactions at the end of a comment header (`[thumbsup 2, heart 1]`), and `pr comment view` a `reactions:` line with who reacted.
 - Breaking: the `(diff truncated by server...)` note of `compare --stat` and of the text diffs moved from stdout to stderr, like every other status line.
 - New `commit diff --shortstat`: the totals of one commit against its first parent.
+- A write that fails with a message-less 401 or 403 while the token works now says `forbidden: the token for USER lacks permission for this (repo admin?)` instead of `token rejected`; the rejected text stays for a token that really fails.
 
 ## 0.1.0 (2026-12-13)
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -113,4 +114,92 @@ func TestDetectStopsAfterTransportError(t *testing.T) {
 	if rt.n != 1 {
 		t.Fatalf("%d attempts after a transport error, want 1", rt.n)
 	}
+}
+
+// writeForbiddenServer answers application-properties with X-AUSERNAME (when
+// probeOK) and every other request with status and a JSON-less HTML body, as
+// the Apache proxy in front of Bitbucket does. probes counts the probe GETs.
+func writeForbiddenServer(status int, probeOK bool, probes *int) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/application-properties") {
+			*probes++
+			if probeOK {
+				w.Header().Set("X-AUSERNAME", "alice.example")
+				w.Write([]byte(`{}`))
+				return
+			}
+			w.WriteHeader(401)
+			return
+		}
+		w.WriteHeader(status)
+		w.Write([]byte("<html><body>" + strconv.Itoa(status) + " Unknown Reason</body></html>"))
+	}))
+}
+
+// Prevents: a write the token may not do being reported as an expired token.
+func TestWriteForbiddenTokenValid(t *testing.T) {
+	const forbidden = "bitbucket: HTTP 401: forbidden: the token for alice.example lacks permission for this (repo admin?)"
+	t.Run("probe", func(t *testing.T) {
+		probes := 0
+		srv := writeForbiddenServer(401, true, &probes)
+		defer srv.Close()
+		c := newClient(t, srv.URL)
+		c.base = srv.URL
+		err := c.Post("/rest/x", map[string]any{}, nil)
+		if err == nil || err.Error() != forbidden || probes != 1 {
+			t.Fatalf("%v probes=%d", err, probes)
+		}
+	})
+	t.Run("earlier response", func(t *testing.T) {
+		probes := 0
+		srv := writeForbiddenServer(401, true, &probes)
+		defer srv.Close()
+		c := newClient(t, srv.URL)
+		c.base = srv.URL
+		if _, err := c.Username(); err != nil {
+			t.Fatal(err)
+		}
+		err := c.Post("/rest/x", map[string]any{}, nil)
+		if err == nil || err.Error() != forbidden || probes != 1 {
+			t.Fatalf("%v probes=%d", err, probes)
+		}
+	})
+	t.Run("403", func(t *testing.T) {
+		probes := 0
+		srv := writeForbiddenServer(403, true, &probes)
+		defer srv.Close()
+		c := newClient(t, srv.URL)
+		c.base = srv.URL
+		err := c.Delete("/rest/x", nil, nil)
+		if err == nil || err.Error() != strings.Replace(forbidden, "401", "403", 1) {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Prevents: "forbidden" for a token the server really rejects, or on a read.
+func TestWriteTokenRejected(t *testing.T) {
+	const rejected = "token rejected (expired or revoked?)"
+	t.Run("write, probe fails", func(t *testing.T) {
+		probes := 0
+		srv := writeForbiddenServer(401, false, &probes)
+		defer srv.Close()
+		c := newClient(t, srv.URL)
+		c.base = srv.URL
+		err := c.Put("/rest/x", map[string]any{}, nil)
+		if err == nil || !strings.Contains(err.Error(), rejected) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("read", func(t *testing.T) {
+		probes := 0
+		srv := writeForbiddenServer(401, true, &probes)
+		defer srv.Close()
+		c := newClient(t, srv.URL)
+		c.base = srv.URL
+		err := c.Get("/rest/x", nil, nil)
+		if err == nil || !strings.Contains(err.Error(), rejected) || probes != 0 {
+			t.Fatalf("%v probes=%d", err, probes)
+		}
+	})
 }

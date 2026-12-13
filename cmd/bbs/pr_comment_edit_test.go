@@ -144,7 +144,7 @@ func TestPrCommentEditPutErrors(t *testing.T) {
 		{name: "403 permission json", resp: seqResp{403, `{"errors":[{"message":"nope"}]}`},
 			exact: "can't edit #10: only its author can: nope"},
 		{name: "401 html", resp: seqResp{401, `<html><body>Unauthorized</body></html>`},
-			want: "token rejected", not: "only its author"},
+			want: "forbidden: the token for alice.example lacks permission", not: "token rejected"},
 		{name: "500 untouched", resp: seqResp{500, `{"errors":[{"message":"boom"}]}`},
 			exact: "bitbucket: HTTP 500: boom"},
 	}
