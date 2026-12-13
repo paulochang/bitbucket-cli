@@ -79,7 +79,8 @@ var helpBudget = map[string]int{
 	"pr view":               200,   // 170
 	"project":               60,    // 44
 	"project list":          230,   // 200
-	"repo":                  100,   // 82
+	"repo":                  240,   // 206
+	"repo default-tasks":    360,   // 311
 	"repo list":             290,   // 249
 	"repo view":             80,    // 65
 	"search":                540,   // 462

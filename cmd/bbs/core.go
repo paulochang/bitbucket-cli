@@ -14,7 +14,7 @@ func init() {
 	register(cmd{name: "me", order: 10, usage: "me                            show the current user", run: meMain})
 	register(cmd{name: "serverinfo", order: 11, usage: "serverinfo                    show server version and detected base URL", run: serverinfoMain})
 	register(cmd{name: "project", order: 20, usage: "project list [--filter TEXT]      KEY, NAME", run: projectMain})
-	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]", run: repoMain})
+	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]\nrepo default-tasks [PROJ/repo | --project P]   default PR tasks, added to matching new PRs: ID, SOURCE, TARGET, DESCRIPTION", run: repoMain})
 }
 
 func meMain(args []string) error {
@@ -122,7 +122,7 @@ func projectList(args []string) error {
 }
 
 func repoMain(args []string) error {
-	return dispatch("repo", subs{"list": repoList, "view": repoView}, args)
+	return dispatch("repo", subs{"list": repoList, "view": repoView, "default-tasks": repoDefaultTasks}, args)
 }
 
 func repoList(args []string) error {
@@ -261,4 +261,60 @@ func repoView(args []string) error {
 		"default", str(br, "displayId"), "ssh", ssh, "http", http,
 		"archived", str(r, "archived"), "forkable", str(r, "forkable"))
 	return nil
+}
+
+// repoDefaultTasks is repo default-tasks: the default PR tasks of a repo, or of a project
+// with --project (/rest/default-tasks/latest/...). A matching new PR gets each one as an
+// OPEN task by bitbucket.system-user.
+func repoDefaultTasks(args []string) error {
+	fs, c := newFlags("repo default-tasks")
+	pg := pageFlags(fs)
+	project := fs.String("project", "", "list the project's default tasks instead of a repo's")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	path, err := defaultTasksPath(*project, pos, 0)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	vals, next, err := cl.GetPaged(path, nil, pg.limit, pg.start)
+	if err != nil {
+		return err
+	}
+	if done, err := c.emitList(vals, next); done || err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, v := range vals {
+		m := decode(v)
+		rows = append(rows, []string{str(m, "id"), refMatcherString(m["sourceMatcher"]), refMatcherString(m["targetMatcher"]), str(m, "description")})
+	}
+	printTSV([]string{"ID", "SOURCE", "TARGET", "DESCRIPTION"}, rows)
+	moreHint(next)
+	return nil
+}
+
+// defaultTasksPath is the .../tasks path of the project (--project P, no repo argument) or of the
+// repo (PROJ/repo, or inferred from git), after n more positionals; rest holds those. A personal
+// project (~USER) is a usage error: the server answers 400 for it, even on a read.
+func defaultTasksPath(project string, pos []string, n int) (string, error) {
+	if project != "" {
+		if strings.HasPrefix(project, "~") {
+			return "", usageError("--project " + project + ": personal projects have no default tasks (the server answers 400); use a project key, or give the repo as PROJ/repo")
+		}
+		if len(pos) != n {
+			return "", usageError(fmt.Sprintf("with --project, expected %d argument(s) and no PROJ/repo, got %d", n, len(pos)))
+		}
+		return "/rest/default-tasks/latest/projects/" + url.PathEscape(project) + "/tasks", nil
+	}
+	r, _, err := repoOf(pos, n)
+	if err != nil {
+		return "", err
+	}
+	return r.rest("default-tasks") + "/tasks", nil
 }

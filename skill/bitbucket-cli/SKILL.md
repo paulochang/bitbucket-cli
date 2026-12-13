@@ -53,6 +53,7 @@ Details, limits per command, measured sizes: `references/output-and-config.md`.
 | `bbs me` / `bbs serverinfo` | `me` is the auth check (an expired or revoked token reports `treated as anonymous`); `serverinfo` also works anonymously, so it only proves connectivity |
 | `bbs project list [--filter T]` / `bbs repo list [--project P] [--filter T]` | Discovery (many repos: filter) |
 | `bbs repo view [R]` | Default branch, clone URLs, flags |
+| `bbs repo default-tasks [R \| --project P]` | Default PR tasks (ID, SOURCE, TARGET, DESCRIPTION) that matching new PRs get |
 | `bbs pr list [R] [--state OPEN\|MERGED\|DECLINED\|ALL] [--author U] [--at BRANCH \| --from BRANCH]` | PRs of one repo (default OPEN; `--state ALL` adds a STATE column; TITLE starts `[draft]`/`[queued]` when so); `--at` = target branch, `--from` = source branch |
 | `bbs pr list --role author\|reviewer\|participant [--state S]` | Dashboard across all repos (adds REPO column, no repo arg) |
 | `bbs pr view [R] ID` | `key: value` lines incl. `head` (11-char source head commit), reviewers, `comments:`/`tasks:` counts, `diff:` totals, merge status (`merge: blocked conflicted`), then description |
@@ -118,7 +119,7 @@ Every failed run (exit 1 or 2) is appended to `bbs.log` next to `config.json`, i
 
 | File | Covers | Read it when |
 |---|---|---|
-| `references/read-commands.md` | Full rows of the longer read commands (`pr view|changes|diff|comments`, `pr comment view`, `api get`, `commit`, `compare`, `file`, `search`, `build status|required`, `log`) and the review and exploring workflows | you need a flag, an output column or an edge case of a read command |
+| `references/read-commands.md` | Full rows of the longer read commands (`pr view|changes|diff|comments`, `pr comment view`, `api get`, `commit`, `compare`, `file`, `search`, `build status|required`, `repo default-tasks`, `log`) and the review and exploring workflows | you need a flag, an output column or an edge case of a read command |
 | `references/pr-writes.md` | Full rows of every write command, no-op and error forms, workflows for resolved threads, open tasks, reviewers and retitling | you are about to run a write the user asked for, or a write failed |
 | `references/output-and-config.md` | Output conventions (per-command default limits, partial empties, measured sizes), connection details (redirects, context path, token source) and the usage log | a list looks cut or empty, you need per-command default limits or `--json` sizes, or a connection problem is unclear |
 | `references/server-notes.md` | Error and 401 wording, Bitbucket Server specifics (users, participants, system user, missing endpoints) and known gaps | an error message is unclear, a result looks odd, or you wonder if something is supported |
