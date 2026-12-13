@@ -15,7 +15,7 @@ func init() {
 	register(cmd{name: "me", order: 10, usage: "me                            show the current user", run: meMain})
 	register(cmd{name: "serverinfo", order: 11, usage: "serverinfo                    show server version and detected base URL", run: serverinfoMain})
 	register(cmd{name: "project", order: 20, usage: "project list [--filter TEXT]      KEY, NAME", run: projectMain})
-	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]\nrepo default-tasks [PROJ/repo | --project P]   default PR tasks, added to matching new PRs: ID, SOURCE, TARGET, DESCRIPTION\nrepo default-tasks add [PROJ/repo | --project P] --description D [--source MATCHER] [--target MATCHER] [--apply]   MATCHER = branch:NAME|pattern:GLOB|model:BRANCH_TYPE|any (default any); new PRs matching both get the task, added by bitbucket.system-user; needs repo admin   (write)\nrepo default-tasks edit [PROJ/repo | --project P] ID [--description D] [--source MATCHER] [--target MATCHER] [--apply]   changes only what is given (the whole task is read and sent back); nothing changed is a nothing-to-do   (write)\nrepo default-tasks delete [PROJ/repo | --project P] ID... [--apply]   an unknown id is a nothing-to-do; there is no delete-all   (write)", run: repoMain})
+	register(cmd{name: "repo", order: 30, usage: "repo list [--project P] [--filter TEXT]   REPO, DESCRIPTION\nrepo view [PROJ/repo]\nrepo default-tasks [PROJ/repo | --project P]   default PR tasks, added to matching new PRs: ID, SOURCE, TARGET, DESCRIPTION\nrepo merge-queue [PROJ/repo]   merge-queue settings (read only; undocumented endpoint): ID, BRANCH, ENABLED, MAX (concurrent items)\nrepo default-tasks add [PROJ/repo | --project P] --description D [--source MATCHER] [--target MATCHER] [--apply]   MATCHER = branch:NAME|pattern:GLOB|model:BRANCH_TYPE|any (default any); new PRs matching both get the task, added by bitbucket.system-user; needs repo admin   (write)\nrepo default-tasks edit [PROJ/repo | --project P] ID [--description D] [--source MATCHER] [--target MATCHER] [--apply]   changes only what is given (the whole task is read and sent back); nothing changed is a nothing-to-do   (write)\nrepo default-tasks delete [PROJ/repo | --project P] ID... [--apply]   an unknown id is a nothing-to-do; there is no delete-all   (write)", run: repoMain})
 }
 
 func meMain(args []string) error {
@@ -123,7 +123,7 @@ func projectList(args []string) error {
 }
 
 func repoMain(args []string) error {
-	return dispatch("repo", subs{"list": repoList, "view": repoView, "default-tasks": func(a []string) error {
+	return dispatch("repo", subs{"list": repoList, "view": repoView, "merge-queue": repoMergeQueue, "default-tasks": func(a []string) error {
 		return dispatchOr("repo default-tasks", subs{"add": repoDefaultTaskAdd, "edit": repoDefaultTaskEdit, "delete": repoDefaultTaskDelete}, repoDefaultTasks, a)
 	}}, args)
 }
@@ -517,4 +517,65 @@ func repoDefaultTaskDelete(args []string) error {
 		}
 		return prDone(c, "deleted default task #"+id, nil)
 	})
+}
+
+// repoMergeQueue is repo merge-queue: the merge-queue settings of a repo, read from the
+// undocumented GET /rest/merge-queue/latest/projects/P/repos/R/settings (found on the playground).
+// The answer is a list of {id, enabled, maxConcurrentItems, branchMatcher}; whether it comes as a
+// page ({values}), a bare array or one bare object was not recorded, so all three are read.
+func repoMergeQueue(args []string) error {
+	fs, c := newFlags("repo merge-queue")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	r, _, err := repoOf(pos, 0)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var items []json.RawMessage
+	for start := 0; ; {
+		var v any
+		if err := cl.Get(r.rest("merge-queue")+"/settings", url.Values{"start": {fmt.Sprint(start)}, "limit": {"100"}}, &v); err != nil {
+			return err
+		}
+		var more bool
+		var list []any
+		switch x := v.(type) {
+		case []any:
+			list = x
+		case map[string]any:
+			if vals, ok := x["values"].([]any); ok {
+				list = vals
+				if last, _ := x["isLastPage"].(bool); !last && len(vals) > 0 {
+					if n, ok := x["nextPageStart"].(float64); ok && int(n) > start {
+						start, more = int(n), true
+					}
+				}
+			} else if len(x) > 0 {
+				list = []any{x}
+			}
+		}
+		for _, it := range list {
+			b, _ := json.Marshal(it)
+			items = append(items, b)
+		}
+		if !more {
+			break
+		}
+	}
+	if done, err := c.emitList(items, nil); done || err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, v := range items {
+		m := decode(v)
+		rows = append(rows, []string{str(m, "id"), refMatcherString(m["branchMatcher"]), yesNo(m["enabled"]), str(m, "maxConcurrentItems")})
+	}
+	printTSV([]string{"ID", "BRANCH", "ENABLED", "MAX"}, rows)
+	return nil
 }

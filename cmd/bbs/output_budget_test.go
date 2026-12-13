@@ -79,12 +79,13 @@ var helpBudget = map[string]int{
 	"pr view":                   200,   // 170
 	"project":                   60,    // 44
 	"project list":              230,   // 200
-	"repo":                      990,   // 858
+	"repo":                      1140,  // 990
 	"repo default-tasks":        360,   // 311
 	"repo default-tasks add":    760,   // 657
 	"repo default-tasks delete": 360,   // 310
 	"repo default-tasks edit":   700,   // 608
 	"repo list":                 290,   // 249
+	"repo merge-queue":          210,   // 175
 	"repo view":                 80,    // 65
 	"search":                    540,   // 462
 	"serverinfo":                140,   // 115

@@ -77,6 +77,7 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"build", "required", "add", "P/r", "--key", "k", "--ref", "any"}, true},
 		{[]string{"build", "required", "edit", "P/r", "7", "--ref", "any"}, true},
 		{[]string{"build", "required", "delete", "P/r", "7"}, true},
+		{[]string{"repo", "merge-queue", "P/r"}, false},
 		{[]string{"repo", "default-tasks", "P/r"}, false},
 		{[]string{"repo", "default-tasks", "--project", "P"}, false},
 		{[]string{"repo", "default-tasks", "add", "P/r", "--description", "d"}, true},
