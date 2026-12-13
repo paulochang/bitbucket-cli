@@ -242,7 +242,15 @@ func TestLiveGuardDeniesWrites(t *testing.T) {
 			if len(w) < 3 || w[0] != c.name || !strings.HasSuffix(strings.TrimSpace(l), "(write)") {
 				continue
 			}
-			for _, sub := range strings.Split(w[1], "|") {
+			subs := strings.Split(w[1], "|")
+			if liveReadGroups[w[1]] && len(w) > 2 {
+				// the group also lists (a read): its leaf words are the denied ones
+				if liveDenied[w[1]] {
+					t.Errorf("read group %q (%s) must not be in liveDenied", w[1], c.name)
+				}
+				subs = strings.Split(w[2], "|")
+			}
+			for _, sub := range subs {
 				writes++
 				if !liveDenied[sub] {
 					t.Errorf("write subcommand %q (%s) missing from liveDenied", sub, c.name)

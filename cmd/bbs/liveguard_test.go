@@ -23,7 +23,16 @@ var liveDenied = map[string]bool{
 	// api post|put|delete. `api get` stays allowed. As with "task", a bare argv
 	// token "post", "put" or "delete" is refused too.
 	"post": true, "put": true, "delete": true,
+	// build required add|edit|delete and repo default-tasks add|edit|delete (see liveReadGroups).
+	// As with "task", a bare argv token "add" is refused too.
+	"add": true,
 }
+
+// liveReadGroups are write groups whose bare form is a read: `build required` and
+// `repo default-tasks` list, so the group word must stay allowed and only the leaf
+// words (add, edit, delete) are denied. TestLiveGuardDeniesWrites checks the leaves
+// of these groups instead of the group word.
+var liveReadGroups = map[string]bool{"required": true, "default-tasks": true}
 
 // liveRefused reports whether the live suite must refuse to run args: any token
 // that is a denied write subcommand, except the read-only `pr comment view`.
@@ -63,6 +72,11 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "reviewer", "remove", "P/r", "9", "u"}, true},
 		{[]string{"pr", "reaction", "add", "P/r", "9", "5", "heart"}, true},
 		{[]string{"pr", "reaction", "remove", "P/r", "9", "5", "heart"}, true},
+		{[]string{"build", "required", "P/r"}, false},
+		{[]string{"build", "required", "P/r", "--json"}, false},
+		{[]string{"build", "required", "add", "P/r", "--key", "k", "--ref", "any"}, true},
+		{[]string{"build", "required", "edit", "P/r", "7", "--ref", "any"}, true},
+		{[]string{"build", "required", "delete", "P/r", "7"}, true},
 		{[]string{"pr", "list", "--role", "reviewer"}, false},
 		{[]string{"pr", "list", "--role=reviewer"}, false},
 		{[]string{"pr", "list", "-role", "reviewer", "--state", "ALL"}, false},

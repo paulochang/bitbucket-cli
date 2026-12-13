@@ -579,8 +579,8 @@ func refMatcherString(v any) string {
 	id := str(m, "id")
 	switch t := str(m, "type", "id"); t {
 	case "BRANCH":
-		if d := str(m, "displayId"); d != "" {
-			return "branch:" + d
+		if id == "" { // the displayId of an exempt matcher keeps the full ref, so the id is read first
+			id = str(m, "displayId")
 		}
 		return "branch:" + strings.TrimPrefix(id, "refs/heads/")
 	case "PATTERN":
@@ -595,4 +595,34 @@ func refMatcherString(v any) string {
 		}
 		return strings.ToLower(t) + ":" + id
 	}
+}
+
+// refMatcherArg parses a --ref/--exempt value into the server's ref matcher:
+// branch:NAME (the id is refs/heads/NAME; branch:refs/heads/NAME is taken as is),
+// pattern:GLOB, model:BRANCH_TYPE (development, feature, bugfix, release, hotfix,
+// production; lower-cased) or any. flagName names the flag in the usage error.
+func refMatcherArg(flagName, s string) (map[string]any, error) {
+	bad := usageError(flagName + " takes branch:NAME, pattern:GLOB, model:BRANCH_TYPE or any, not " + strconv.Quote(s))
+	mk := func(id, typ string) map[string]any {
+		return map[string]any{"id": id, "type": map[string]any{"id": typ}}
+	}
+	if s == "any" {
+		return mk("ANY_REF_MATCHER_ID", "ANY_REF"), nil
+	}
+	kind, val, ok := strings.Cut(s, ":")
+	if !ok || val == "" {
+		return nil, bad
+	}
+	switch kind {
+	case "branch":
+		if !strings.HasPrefix(val, "refs/heads/") {
+			val = "refs/heads/" + val
+		}
+		return mk(val, "BRANCH"), nil
+	case "pattern":
+		return mk(val, "PATTERN"), nil
+	case "model":
+		return mk(strings.ToLower(val), "MODEL_BRANCH"), nil
+	}
+	return nil, bad
 }

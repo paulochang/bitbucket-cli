@@ -426,7 +426,7 @@ func TestBuildRequired(t *testing.T) {
 	{"id":4,"buildParentKeys":["ci"],"refMatcher":{"id":"ANY_REF_MATCHER_ID","displayId":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}},"requiredForPullRequest":true,"requiredForMergeQueue":true}
 	],"isLastPage":true}`})
 	want := "ID\tKEYS\tREF\tEXEMPT\tPR\tQUEUE\n" +
-		"1\tbbs-ci,lint\tbranch:main\tbranch:refs/heads/hotfix\tyes\tno\n" +
+		"1\tbbs-ci,lint\tbranch:main\tbranch:hotfix\tyes\tno\n" +
 		"2\tci\tpattern:release/*\t\tno\tyes\n" +
 		"3\tci\tmodel:production\t\tyes\tyes\n" +
 		"4\tci\tany\t\tyes\tyes\n"

@@ -22,68 +22,71 @@ const goldenDir = "testdata/golden"
 // plus about 15%, rounded up to 10. The comment is the measured size (2026-12-13, 0.1.0). Trim the
 // help instead of raising a budget; raise one only on purpose, with its measured size.
 var helpBudget = map[string]int{
-	"":                   10210, // 8870
-	"api":                550,   // 473
-	"api delete":         490,   // 425
-	"api get":            410,   // 355
-	"api post":           490,   // 425
-	"api put":            490,   // 425
-	"branch":             120,   // 100
-	"branch list":        300,   // 260
-	"build":              210,   // 178
-	"build required":     270,   // 230
-	"build status":       220,   // 190
-	"commit":             330,   // 279
-	"commit diff":        310,   // 266
-	"commit list":        500,   // 434
-	"commit view":        240,   // 207
-	"compare":            860,   // 746
-	"file":               510,   // 441
-	"file cat":           390,   // 331
-	"file find":          340,   // 287
-	"file ls":            670,   // 579
-	"log":                800,   // 693
-	"me":                 110,   // 95
-	"pr":                 6020,  // 5229
-	"pr approve":         340,   // 291
-	"pr changes":         250,   // 214
-	"pr comment":         1460,  // 1264
-	"pr comment delete":  340,   // 293
-	"pr comment edit":    770,   // 668
-	"pr comment view":    370,   // 321
-	"pr comments":        470,   // 401
-	"pr commits":         250,   // 214
-	"pr create":          710,   // 614
-	"pr decline":         230,   // 197
-	"pr diff":            420,   // 360
-	"pr edit":            810,   // 700
-	"pr list":            740,   // 640
-	"pr merge":           630,   // 542
-	"pr needs-work":      340,   // 291
-	"pr reaction":        460,   // 397
-	"pr reaction add":    390,   // 332
-	"pr reaction remove": 320,   // 275
-	"pr reviewer":        610,   // 529
-	"pr reviewer add":    610,   // 526
-	"pr reviewer remove": 310,   // 263
-	"pr task":            350,   // 299
-	"pr task reopen":     470,   // 404
-	"pr task resolve":    470,   // 404
-	"pr thread":          340,   // 289
-	"pr thread reopen":   460,   // 394
-	"pr thread resolve":  460,   // 394
-	"pr unapprove":       340,   // 291
-	"pr view":            200,   // 170
-	"project":            60,    // 44
-	"project list":       230,   // 200
-	"repo":               100,   // 82
-	"repo list":          290,   // 249
-	"repo view":          80,    // 65
-	"search":             540,   // 462
-	"serverinfo":         140,   // 115
-	"tag":                70,    // 55
-	"tag list":           250,   // 215
-	"version":            130,   // 110
+	"":                      12090, // 10508
+	"api":                   550,   // 473
+	"api delete":            490,   // 425
+	"api get":               410,   // 355
+	"api post":              490,   // 425
+	"api put":               490,   // 425
+	"branch":                120,   // 100
+	"branch list":           300,   // 260
+	"build":                 950,   // 824
+	"build required":        270,   // 230
+	"build required add":    820,   // 709
+	"build required delete": 230,   // 197
+	"build required edit":   840,   // 728
+	"build status":          220,   // 190
+	"commit":                330,   // 279
+	"commit diff":           310,   // 266
+	"commit list":           500,   // 434
+	"commit view":           240,   // 207
+	"compare":               860,   // 746
+	"file":                  510,   // 441
+	"file cat":              390,   // 331
+	"file find":             340,   // 287
+	"file ls":               670,   // 579
+	"log":                   800,   // 693
+	"me":                    110,   // 95
+	"pr":                    6020,  // 5229
+	"pr approve":            340,   // 291
+	"pr changes":            250,   // 214
+	"pr comment":            1460,  // 1264
+	"pr comment delete":     340,   // 293
+	"pr comment edit":       770,   // 668
+	"pr comment view":       370,   // 321
+	"pr comments":           470,   // 401
+	"pr commits":            250,   // 214
+	"pr create":             710,   // 614
+	"pr decline":            230,   // 197
+	"pr diff":               420,   // 360
+	"pr edit":               810,   // 700
+	"pr list":               740,   // 640
+	"pr merge":              630,   // 542
+	"pr needs-work":         340,   // 291
+	"pr reaction":           460,   // 397
+	"pr reaction add":       390,   // 332
+	"pr reaction remove":    320,   // 275
+	"pr reviewer":           610,   // 529
+	"pr reviewer add":       610,   // 526
+	"pr reviewer remove":    310,   // 263
+	"pr task":               350,   // 299
+	"pr task reopen":        470,   // 404
+	"pr task resolve":       470,   // 404
+	"pr thread":             340,   // 289
+	"pr thread reopen":      460,   // 394
+	"pr thread resolve":     460,   // 394
+	"pr unapprove":          340,   // 291
+	"pr view":               200,   // 170
+	"project":               60,    // 44
+	"project list":          230,   // 200
+	"repo":                  100,   // 82
+	"repo list":             290,   // 249
+	"repo view":             80,    // 65
+	"search":                540,   // 462
+	"serverinfo":            140,   // 115
+	"tag":                   70,    // 55
+	"tag list":              250,   // 215
+	"version":               130,   // 110
 }
 
 // Prevents: help growing without anyone deciding it should; agents read it whenever they are unsure.
