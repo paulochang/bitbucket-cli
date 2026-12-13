@@ -559,12 +559,12 @@ func anyList(v any) []any {
 	return l
 }
 
-// yesNo renders a JSON bool as yes/no (anything else, including absent, is no).
-func yesNo(v any) string {
+// boolStr renders a JSON bool as true/false (anything else, including absent, is false).
+func boolStr(v any) string {
 	if b, _ := v.(bool); b {
-		return "yes"
+		return "true"
 	}
-	return "no"
+	return "false"
 }
 
 // refMatcherString prints a server ref matcher the way --ref takes it: branch:main,

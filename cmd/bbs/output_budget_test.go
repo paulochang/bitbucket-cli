@@ -32,9 +32,9 @@ var helpBudget = map[string]int{
 	"branch list":               300,   // 260
 	"build":                     950,   // 824
 	"build required":            270,   // 230
-	"build required add":        820,   // 709
+	"build required add":        990,   // 860
 	"build required delete":     230,   // 197
-	"build required edit":       840,   // 728
+	"build required edit":       1010,  // 877
 	"build status":              220,   // 190
 	"commit":                    330,   // 279
 	"commit diff":               310,   // 266

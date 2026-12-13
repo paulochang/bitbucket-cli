@@ -899,7 +899,7 @@ func TestLiveRepoSettingsReads(t *testing.T) {
 	t.Run("build required", func(t *testing.T) {
 		rows, _ := table(t, ok(t, "build", "required", f.cmtRepo), "ID", "KEYS", "REF", "EXEMPT", "PR", "QUEUE")
 		for _, r := range rows {
-			if (r[4] != "yes" && r[4] != "no") || (r[5] != "yes" && r[5] != "no") {
+			if (r[4] != "true" && r[4] != "false") || (r[5] != "true" && r[5] != "false") {
 				t.Errorf("bad PR/QUEUE in %q", r)
 			}
 		}

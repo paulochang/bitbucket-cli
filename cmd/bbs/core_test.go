@@ -183,7 +183,7 @@ func TestRepoMergeQueue(t *testing.T) {
 	const path = "/rest/merge-queue/latest/projects/P/repos/r/settings"
 	row := `{"id":1,"enabled":true,"maxConcurrentItems":2,"branchMatcher":{"id":"ANY_REF_MATCHER_ID","type":{"id":"ANY_REF"}}}`
 	row2 := `{"id":2,"enabled":false,"maxConcurrentItems":5,"branchMatcher":{"id":"refs/heads/main","displayId":"main","type":{"id":"BRANCH"}}}`
-	want := "ID\tBRANCH\tENABLED\tMAX\n1\tany\tyes\t2\n2\tbranch:main\tno\t5\n"
+	want := "ID\tBRANCH\tENABLED\tMAX\n1\tany\ttrue\t2\n2\tbranch:main\tfalse\t5\n"
 	for name, body := range map[string]string{
 		"page":   `{"values":[` + row + `,` + row2 + `],"isLastPage":true}`,
 		"array":  `[` + row + `,` + row2 + `]`,
@@ -194,7 +194,7 @@ func TestRepoMergeQueue(t *testing.T) {
 			out, se, err := runBoth("repo", "merge-queue", "P/r")
 			w := want
 			if name == "object" {
-				w = "ID\tBRANCH\tENABLED\tMAX\n1\tany\tyes\t2\n"
+				w = "ID\tBRANCH\tENABLED\tMAX\n1\tany\ttrue\t2\n"
 			}
 			if err != nil || out != w || se != "" {
 				t.Fatalf("%q %q %v\nwant %q", out, se, err, w)

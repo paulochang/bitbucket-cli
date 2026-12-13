@@ -574,7 +574,7 @@ func repoMergeQueue(args []string) error {
 	rows := [][]string{}
 	for _, v := range items {
 		m := decode(v)
-		rows = append(rows, []string{str(m, "id"), refMatcherString(m["branchMatcher"]), yesNo(m["enabled"]), str(m, "maxConcurrentItems")})
+		rows = append(rows, []string{str(m, "id"), refMatcherString(m["branchMatcher"]), boolStr(m["enabled"]), str(m, "maxConcurrentItems")})
 	}
 	printTSV([]string{"ID", "BRANCH", "ENABLED", "MAX"}, rows)
 	return nil

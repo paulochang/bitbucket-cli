@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/paulochang/bitbucket-cli/internal/client"
@@ -13,7 +14,7 @@ import (
 func init() {
 	register(cmd{name: "branch", order: 50, usage: "branch list [PROJ/repo] [--filter TEXT]   NAME, COMMIT (default branch marked with *), newest first", run: branchMain})
 	register(cmd{name: "tag", order: 51, usage: "tag list [PROJ/repo] [--filter TEXT]      NAME, COMMIT", run: tagMain})
-	register(cmd{name: "build", order: 90, usage: "build status [PROJ/repo] COMMIT_OR_REF   STATE, KEY, NAME, DATE, URL\nbuild required [PROJ/repo]   required-build conditions: ID, KEYS (build parent keys), REF, EXEMPT, PR, QUEUE\nbuild required add [PROJ/repo] --key PARENT_KEY... --ref MATCHER [--exempt MATCHER] [--pr yes|no] [--queue yes|no] [--apply]   MATCHER = branch:NAME|pattern:GLOB|model:BRANCH_TYPE|any; a build counts by its parent key, not its key; PR and queue default to yes; needs repo admin   (write)\nbuild required edit [PROJ/repo] ID [--key PARENT_KEY...] [--ref MATCHER] [--exempt MATCHER | --no-exempt] [--pr yes|no] [--queue yes|no] [--apply]   changes only what is given (the whole condition is read and sent back); nothing changed is a nothing-to-do   (write)\nbuild required delete [PROJ/repo] ID [--apply]   an unknown id is a nothing-to-do   (write)", run: buildMain})
+	register(cmd{name: "build", order: 90, usage: "build status [PROJ/repo] COMMIT_OR_REF   STATE, KEY, NAME, DATE, URL\nbuild required [PROJ/repo]   required-build conditions: ID, KEYS (build parent keys), REF, EXEMPT, PR, QUEUE\nbuild required add [PROJ/repo] --key PARENT_KEY... --ref MATCHER [--exempt MATCHER] [--pr=true|false] [--queue=true|false] [--apply]   MATCHER = branch:NAME|pattern:GLOB|model:BRANCH_TYPE|any; a build counts by its parent key, not its key; an omitted --pr or --queue is not sent (the server defaults both to true); needs repo admin   (write)\nbuild required edit [PROJ/repo] ID [--key PARENT_KEY...] [--ref MATCHER] [--exempt MATCHER | --no-exempt] [--pr=true|false] [--queue=true|false] [--apply]   changes only what is given (the whole condition is read and sent back; an omitted --pr or --queue keeps its value); nothing changed is a nothing-to-do   (write)\nbuild required delete [PROJ/repo] ID [--apply]   an unknown id is a nothing-to-do   (write)", run: buildMain})
 }
 
 // repo identifies a repository; base() is its REST root.
@@ -171,7 +172,7 @@ func buildRequired(args []string) error {
 			keys = append(keys, fmt.Sprint(k))
 		}
 		rows = append(rows, []string{str(m, "id"), strings.Join(keys, ","), refMatcherString(m["refMatcher"]),
-			refMatcherString(m["exemptRefMatcher"]), yesNo(m["requiredForPullRequest"]), yesNo(m["requiredForMergeQueue"])})
+			refMatcherString(m["exemptRefMatcher"]), boolStr(m["requiredForPullRequest"]), boolStr(m["requiredForMergeQueue"])})
 	}
 	printTSV([]string{"ID", "KEYS", "REF", "EXEMPT", "PR", "QUEUE"}, rows)
 	moreHint(next)
@@ -216,23 +217,26 @@ func buildStatus(args []string) error {
 	return nil
 }
 
-// yesNoFlag is a --pr/--queue value: yes|no (true|false too). set tells whether it was given.
-type yesNoFlag struct {
+// triBool is a --pr/--queue value: unset, true or false. It is a bool flag (--pr, --pr=false),
+// so a value is never taken from the next word. set tells whether it was given.
+type triBool struct {
 	set bool
 	val bool
 }
 
-func (f *yesNoFlag) String() string { return "" }
-func (f *yesNoFlag) Set(v string) error {
-	switch strings.ToLower(v) {
-	case "yes", "true", "1":
-		f.val = true
-	case "no", "false", "0":
-		f.val = false
-	default:
-		return fmt.Errorf("want yes or no, not %q", v)
+func (f *triBool) String() string {
+	if !f.set {
+		return ""
 	}
-	f.set = true
+	return strconv.FormatBool(f.val)
+}
+func (f *triBool) IsBoolFlag() bool { return true }
+func (f *triBool) Set(v string) error {
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return fmt.Errorf("want true or false, not %q", v)
+	}
+	f.set, f.val = true, b
 	return nil
 }
 
@@ -242,7 +246,7 @@ type reqBuildFlags struct {
 	ref      string
 	exempt   string
 	noExempt bool
-	pr, que  yesNoFlag
+	pr, que  triBool
 }
 
 func (b *reqBuildFlags) register(fs *flag.FlagSet, edit bool) {
@@ -252,8 +256,8 @@ func (b *reqBuildFlags) register(fs *flag.FlagSet, edit bool) {
 	if edit {
 		fs.BoolVar(&b.noExempt, "no-exempt", false, "remove the exempt matcher")
 	}
-	fs.Var(&b.pr, "pr", "required for a pull request merge: yes|no (default yes)")
-	fs.Var(&b.que, "queue", "required for the merge queue: yes|no (default yes)")
+	fs.Var(&b.pr, "pr", "required for a pull request merge: --pr=true|false (omitted: server default on add, unchanged on edit)")
+	fs.Var(&b.que, "queue", "required for the merge queue: --queue=true|false (omitted: server default on add, unchanged on edit)")
 }
 
 // checkKeys rejects an empty --key value.
@@ -290,7 +294,7 @@ func reqBuildRead(cl *client.Client, r repo, id string) (map[string]any, error) 
 }
 
 // buildRequiredAdd is build required add. The server needs a non-empty buildParentKeys (400
-// otherwise) and defaults both requiredFor* flags to true; both are sent explicitly.
+// otherwise) and defaults both requiredFor* flags to true; a flag that is not given is not sent.
 func buildRequiredAdd(args []string) error {
 	fs, c := newFlags("build required add")
 	applyFlag(fs, c)
@@ -317,8 +321,16 @@ func buildRequiredAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"buildParentKeys": []string(f.keys), "refMatcher": ref,
-		"requiredForPullRequest": !f.pr.set || f.pr.val, "requiredForMergeQueue": !f.que.set || f.que.val}
+	body := map[string]any{"buildParentKeys": []string(f.keys), "refMatcher": ref}
+	sent := ""
+	if f.pr.set {
+		body["requiredForPullRequest"] = f.pr.val
+		sent += ", pr=" + strconv.FormatBool(f.pr.val)
+	}
+	if f.que.set {
+		body["requiredForMergeQueue"] = f.que.val
+		sent += ", queue=" + strconv.FormatBool(f.que.val)
+	}
 	if f.exempt != "" {
 		if body["exemptRefMatcher"], err = refMatcherArg("--exempt", f.exempt); err != nil {
 			return err
@@ -329,7 +341,7 @@ func buildRequiredAdd(args []string) error {
 		return err
 	}
 	if !c.apply {
-		return c.would("add required build " + strings.Join(f.keys, ",") + " on " + refMatcherString(ref))
+		return c.would("add required build " + strings.Join(f.keys, ",") + " on " + refMatcherString(ref) + sent)
 	}
 	var out map[string]any
 	if err := cl.Post(r.rest("required-builds")+"/condition", body, &out); err != nil {
