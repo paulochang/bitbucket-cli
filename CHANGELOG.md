@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 (unreleased)
+## 0.3.1 (2026-12-14)
 
 - Installing over a Bitbucket Setup with the old bundle id (`biz.netcentric.bitbucket-cli.setup`) no longer leaves the old app in place: macOS Installer put the new one in `/Applications/Bitbucket Setup.localized/`, and the old app, which looks for the old plugin marketplace, was the one that opened. The installer now moves the new app into place and removes those folders.
 - The skill's `description` is quoted in the frontmatter. Unquoted, its `10.2.9: ` made the YAML invalid (`mapping values are not allowed in this context`).
