@@ -16,7 +16,7 @@ import (
 
 // Every test in this package stays off the real macOS keychain: there is no
 // store unless a test installs a fake. (An init func, not TestMain: the live and
-// playground suites, which have build tags, define their own TestMain.)
+// other opt-in suites, which have build tags, define their own TestMain.)
 func init() { config.Keychain = nil }
 
 type fakeKeychain map[string]string

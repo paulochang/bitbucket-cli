@@ -415,7 +415,7 @@ func TestCommitDiffShortstat(t *testing.T) {
 	}
 }
 
-// Shapes of the required-builds plugin as recorded on the playground (~alice.example/bbs-playground, 10.2.9, admin token).
+// Shapes of the required-builds plugin as recorded on a live server (10.2.9, admin token).
 const reqCond = "/rest/required-builds/latest/projects/P/repos/r/conditions"
 
 func TestBuildRequired(t *testing.T) {

@@ -257,7 +257,7 @@ func TestPrDraftComment(t *testing.T) {
 	}
 }
 
-// A review of your own PR is a message-less 400 on the server (observed on the playground), so
+// A review of your own PR is a message-less 400 on the server (observed on a live server), so
 // the author on the PR read is compared with the token's user before any PUT.
 func TestPrReviewOwnPR(t *testing.T) {
 	own := strings.Replace(wmPR("9", "OPEN"), `"name":"al","slug":"al"`, `"name":"Alice.Example","slug":"alice.example"`, 1)
@@ -288,9 +288,9 @@ func TestPrReviewOwnPR(t *testing.T) {
 	})
 	t.Run("batch: the other ids still run, exit 1", func(t *testing.T) {
 		reqs, done := prSeqServer(t, map[string][]seqResp{
-			"GET /rest/api/1.0/users":                        {usersGet},
-			"GET " + prPath + "/9":                           {{200, own}},
-			"GET " + prPath + "/10":                          {{200, wmPR("10", "OPEN")}},
+			"GET /rest/api/1.0/users":                          {usersGet},
+			"GET " + prPath + "/9":                             {{200, own}},
+			"GET " + prPath + "/10":                            {{200, wmPR("10", "OPEN")}},
 			"PUT " + prPath + "/10/participants/alice.example": {{200, `{"approved":true}`}},
 		})
 		defer done()

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Shapes recorded on the playground (~alice.example/bbs-playground, 10.2.9, admin token); the
+// Shapes recorded on a live server (10.2.9, admin token); the
 // project-level answer is the same page, verified for reads only (ACME, empty).
 const (
 	dtRepo    = "/rest/default-tasks/latest/projects/P/repos/r/tasks"
@@ -53,7 +53,7 @@ func TestRepoDefaultTasks(t *testing.T) {
 	}
 }
 
-// Shapes recorded on the playground (admin token): POST needs description, sourceMatcher and
+// Shapes recorded on a live server (admin token): POST needs description, sourceMatcher and
 // targetMatcher and answers the task with its id; a partial PUT is a 400, a full PUT works;
 // DELETE answers an empty body, also for a missing id. Project level was not written (reads only).
 func TestRepoDefaultTaskWrites(t *testing.T) {
@@ -176,7 +176,7 @@ func jsonLineEqual(a, b string) bool {
 	return json.Unmarshal([]byte("{"+aj), &x) == nil && json.Unmarshal([]byte("{"+bj), &y) == nil && reflect.DeepEqual(x, y)
 }
 
-// Shape recorded on the playground (enabled for any branch, 2 concurrent items): a page of
+// Shape recorded on a live server (enabled for any branch, 2 concurrent items): a page of
 // {id, enabled, maxConcurrentItems, branchMatcher}.
 func TestRepoMergeQueue(t *testing.T) {
 	const path = "/rest/merge-queue/latest/projects/P/repos/r/settings"

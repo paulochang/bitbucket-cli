@@ -1227,7 +1227,7 @@ func prDropCopied(cands []prCand, me string) []prCand {
 var prLineRe = regexp.MustCompile(`^(\d+)(?:-(\d+))?$`)
 
 // prCommentAnchor builds the write anchor of pr comment from --file, --line (N or
-// START-END) and the two line types. A range is sent as the playground accepted it
+// START-END) and the two line types. A range is sent as a live server accepted it
 // (10.2.9): line/lineType are the LAST line, and both multilineMarker and
 // multilineSpan are needed (either alone is a 400). The span carries only the side(s)
 // the range covers: dst* for ADDED/CONTEXT (TO side), src* for REMOVED (FROM side),
@@ -2496,7 +2496,7 @@ func prDiagnoseReviewers(cl *client.Client, cands []prCand, err error) error {
 }
 
 // prDiagnoseMerge explains a failed merge POST; the proxy replaces the server's
-// message (observed on the playground), so it asks the server why. A message-less
+// message (observed on a live server), so it asks the server why. A message-less
 // 401/403 on --bypass-queue with a working token is the missing repo admin right; a
 // 409 is read through GET .../merge: a conflict (with the target or with a PR ahead in
 // the merge queue) or the vetoes' summaryMessage (a bypass does not skip required
@@ -2581,7 +2581,7 @@ var prEmoticonRe = regexp.MustCompile(`^[a-z0-9_+-]+$`)
 
 // prReactionSet is pr reaction add|remove: it reads the comment (properties.reactions[]),
 // then PUTs or DELETEs the reaction on the comment-likes endpoint. The server is idempotent
-// either way (observed on the playground), so the read only buys the nothing-to-do message.
+// either way (observed on a live server), so the read only buys the nothing-to-do message.
 func prReactionSet(args []string, add bool) error {
 	group := "pr reaction remove"
 	if add {

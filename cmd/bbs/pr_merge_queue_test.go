@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Shapes observed on the playground (~alice.example/bbs-playground, 10.2.9) with the merge queue on.
+// Shapes observed on a live server (10.2.9) with the merge queue on.
 const (
 	mqMerge   = prPath + "/9/merge"
 	mqQueued  = `{"id":9,"version":5,"state":"OPEN","properties":{"isQueued":true}}`
@@ -125,7 +125,7 @@ func TestPrMergeBypassQueue(t *testing.T) {
 	}
 }
 
-// Shapes from the playground: MERGE_QUEUE_ADDED has no extra fields, MERGE_QUEUE_EJECTED has
+// Shapes from a live server: MERGE_QUEUE_ADDED has no extra fields, MERGE_QUEUE_EJECTED has
 // reason and detailsUrl, MERGED carries mergeQueueDurationMs (null after a bypass).
 func TestPrCommentsAllMergeQueue(t *testing.T) {
 	acts := `{"isLastPage":true,"values":[

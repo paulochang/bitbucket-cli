@@ -172,7 +172,7 @@ func roReplyDeletable(resolved bool) string {
 		`,"comments":[],"permittedOperations":{"deletable":true}}`
 }
 
-// The server answers a delete inside a resolved thread with a message-less 400 (observed on the playground).
+// The server answers a delete inside a resolved thread with a message-less 400 (observed on a live server).
 func TestPrCommentDeleteResolved(t *testing.T) {
 	html400 := seqResp{400, `<html><body>Bad Request</body></html>`}
 	t.Run("diagnosis", func(t *testing.T) {

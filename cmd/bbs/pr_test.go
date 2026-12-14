@@ -258,11 +258,11 @@ func TestPrComment(t *testing.T) {
 
 func TestPrReviewMergeDecline(t *testing.T) {
 	reqs, done := prServer(t, map[string]string{
-		"GET /rest/api/1.0/users":                       `{"isLastPage":true,"values":[{"name":"alice.example","slug":"alice.example"}]}`,
+		"GET /rest/api/1.0/users":                         `{"isLastPage":true,"values":[{"name":"alice.example","slug":"alice.example"}]}`,
 		"PUT " + prPath + "/9/participants/alice.example": `{"status":"NEEDS_WORK"}`,
-		"GET " + prPath + "/9":                          `{"id":9,"version":4}`,
-		"POST " + prPath + "/9/merge":                   `{"state":"MERGED"}`,
-		"POST " + prPath + "/9/decline":                 `{"state":"DECLINED"}`,
+		"GET " + prPath + "/9":                            `{"id":9,"version":4}`,
+		"POST " + prPath + "/9/merge":                     `{"state":"MERGED"}`,
+		"POST " + prPath + "/9/decline":                   `{"state":"DECLINED"}`,
 	})
 	defer done()
 	if out := capture(func() {
@@ -618,7 +618,7 @@ func TestPrDiffShortstat(t *testing.T) {
 	}
 }
 
-// Multi-line anchors are built from the 10.2 spec and the playground (no live data on the ACME server): **assumed, not
+// Multi-line anchors are built from the 10.2 spec and a live server (no live data on the ACME server): **assumed, not
 // verified live**. line/lineType are the LAST line of the range; multilineMarker{startLine,startLineType} is the first.
 func TestPrCommentsMultiline(t *testing.T) {
 	cases := []struct{ name, anchor, loc string }{
@@ -672,7 +672,7 @@ func TestPrCommentsReactions(t *testing.T) {
 	}
 }
 
-// Shapes from the playground (~alice.example/bbs-playground, 10.2.9): the server needs
+// Shapes from a live server (10.2.9): the server needs
 // multilineMarker AND multilineSpan; line/lineType stay the last line of the range.
 func TestPrCommentMultilineBody(t *testing.T) {
 	cases := []struct {

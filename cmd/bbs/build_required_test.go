@@ -43,7 +43,7 @@ func TestRefMatcherArg(t *testing.T) {
 	}
 }
 
-// Shapes recorded on the playground (~alice.example/bbs-playground, admin token): POST answers the
+// Shapes recorded on a live server (admin token): POST answers the
 // condition with its id; a partial PUT is a 400 and a full PUT replaces everything; DELETE answers
 // an empty body, also for an id that is gone (so the command reads first).
 const (

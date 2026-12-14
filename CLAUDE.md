@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-go build ./... && go vet ./... && go vet -tags live ./... && go vet -tags playground ./...   # vet both opt-in suites too; each has its own build tag
+go build ./... && go vet ./... && go vet -tags live ./...   # vet the opt-in live suite too; it has its own build tag
 gofmt -l .                                                  # must print nothing
 go test ./...                                               # unit tests, httptest fakes, no network
 go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
@@ -25,26 +25,14 @@ scripts/release.sh [--dry-run]    # on a clean main equal to origin/main: checks
 
 Bitbucket Setup.app (`macos/BitbucketSetup.swift`) only drives the CLI: `bbs check --json --token-stdin` to verify, `bbs login --token-stdin` to save (token to the keychain), and `claude plugin ... --json` for the plugin. The token never goes in argv. `macos/scripts/postinstall` opens the app after a double-click install. Build settings come from the environment of `scripts/package-macos.sh` (listed in its header): `PKG_ID`, `PLUGIN_MARKETPLACE` (default `bitbucket-cli-marketplace`), `PLUGIN_OWNER`, `BITBUCKET_SERVER_URL` (empty by default). The script stamps them into the app's Info.plist as `BitbucketPluginID` and `BitbucketDefaultServerURL`; the app prefills its server field from the saved login (`bbs check`), else that key, else empty, and only accepts https.
 
-Playground write suite (`cmd/bbs/playground_test.go`, build tag `playground`): the only test code that writes to a server, and only to `~alice.example/bbs-playground` (`BBS_PLAYGROUND_REPO` may name another personal `~USER/repo`). It needs your go: it creates `bbs-pg-*` branches and commits files to them over REST (no git: branch-utils plus the browse PUT), opens, edits, merges and declines PRs and cleans up after itself.
-
-```bash
-# everyday write token only (1Password Environment); the admin steps are skipped
-BBS_PLAYGROUND=1 op run --environment "$OP_ENV_BITBUCKET" -- go test -tags playground -count=1 -run Playground ./cmd/bbs/
-# plus the admin steps (build required, repo default-tasks, pr merge --bypass-queue); FILE holds only
-#   BBS_PLAYGROUND_ADMIN_TOKEN=op://Vault/item/credential
-BBS_PLAYGROUND=1 op run --environment "$OP_ENV_BITBUCKET" -- op run --env-file=FILE -- go test -tags playground -count=1 -run Playground ./cmd/bbs/
-```
-
-The admin token is a personal token that also reaches other repos, so the suite uses it as `BITBUCKET_TOKEN` for the admin calls only. The guard in `liveguard_test.go` (`playgroundRefused`, `playgroundBrowseRefused`, tested by `TestPlaygroundGuardRefusesOtherRepos`, `TestPlaygroundFlagSpellings`, `TestPlaygroundBranchWrites` and `TestPlaygroundOwnerOK` in the normal suite; the only `api` writes it accepts are the `pgBranchCreateArgs`/`pgBranchDeleteArgs` shapes on `bbs-pg-*` branches, and the suite also requires the repo owner to be the token's user) refuses any bbs call that names another repo before it runs. The one direct HTTP call, `pgPutFile` (the multipart browse PUT that `bbs api` cannot send), checks its path with `playgroundBrowseRefused` first, uses the everyday token only and follows no redirect. Pass the suite only values without a slash (branches, files, texts): the guard cannot tell them from a `PROJ/repo`. Never run the suite against anything but the playground, and never add reviewers or other users in it.
-
 The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
-To try a command against the server, bbs needs `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and an HTTP access token: either both in the environment (`BITBUCKET_TOKEN` wins over a saved token) or saved once with Bitbucket Setup.app / `bbs login --token-stdin` (macOS keychain). The live and playground suites always need both in the environment. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
+To try a command against the server, bbs needs `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and an HTTP access token: either both in the environment (`BITBUCKET_TOKEN` wins over a saved token) or saved once with Bitbucket Setup.app / `bbs login --token-stdin` (macOS keychain). The live suite always needs both in the environment. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
 
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it, except the playground suite above, which writes only to the playground repo. Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest only, and by the playground suite.
+- **Treat the live server as production.** Only run read commands against it, Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest only.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index
@@ -77,7 +65,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - Errors decode to `error: bitbucket: HTTP <code>: msg`, HTML 404s get friendlier messages (including `comment #C not found in PR N`), a 401 without a JSON message reads as a rejected token naming its source, any 3xx is an error naming the redirect target (no request follows redirects), and `NNN Unknown Reason` HTML pages read as the status text. `Error.Exceptions` holds the `exceptionName`s, and `Client.TokenFrom` (from `Config.TokenFrom`) names the token source for `Username()`.
   - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
 - **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`. `LogPath()` gives the usage log: `BBS_LOG_FILE` when non-empty, else `bbs.log` next to the config file (`""` = logging off). `BBS_LOG=off|all` switches logging off or to log successes too.
-  - **Token precedence:** `BITBUCKET_TOKEN` > a token in `config.json` > the macOS keychain (`keychain.go`: service `bitbucket-cli`, account = `Origin(URL)`, written through `security -i` on stdin; the package var `config.Keychain` is nil off darwin and tests replace it). The keychain is read only when `config.json` has `"token_in_keychain": true` and no env/file token exists. A `BITBUCKET_URL` (or `check --url`) naming another origin than the saved URL never gets the saved token, file or keychain. `Config.TokenFrom` is `BITBUCKET_TOKEN`, `stdin`, `keychain (bitbucket-cli)` or the config path. Tests stay off the real keychain: `login_test.go` has an `init` that sets `config.Keychain = nil` (not a `TestMain`: the live and playground suites have their own), and keychain tests install a fake.
+  - **Token precedence:** `BITBUCKET_TOKEN` > a token in `config.json` > the macOS keychain (`keychain.go`: service `bitbucket-cli`, account = `Origin(URL)`, written through `security -i` on stdin; the package var `config.Keychain` is nil off darwin and tests replace it). The keychain is read only when `config.json` has `"token_in_keychain": true` and no env/file token exists. A `BITBUCKET_URL` (or `check --url`) naming another origin than the saved URL never gets the saved token, file or keychain. `Config.TokenFrom` is `BITBUCKET_TOKEN`, `stdin`, `keychain (bitbucket-cli)` or the config path. Tests stay off the real keychain: `login_test.go` has an `init` that sets `config.Keychain = nil` (not a `TestMain`: the live suite has its own), and keychain tests install a fake.
   - `login --token-stdin`, `check [--token-stdin]` and `logout` (`cmd/bbs/login.go`) manage that state. They write local files and the keychain, not the server, so they are not `(write)` and have no `--apply`; `login` and `logout` are in `liveDenied`. The token is read from stdin only: bbs logs argv, so there is no `--token VALUE`.
 
 ### Server quirks that shape the code

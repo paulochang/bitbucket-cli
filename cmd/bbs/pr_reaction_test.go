@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Shapes observed on the playground (~alice.example/bbs-playground, 10.2.9): PUT answers 200 with
+// Shapes observed on a live server (10.2.9): PUT answers 200 with
 // {emoticon, user, ...}, DELETE answers an empty body (also when there was nothing to remove),
 // an unknown shortcut is a message-less 400. The search answer shape is assumed (no live sample).
 const (

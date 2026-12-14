@@ -520,9 +520,9 @@ func repoDefaultTaskDelete(args []string) error {
 }
 
 // repoMergeQueue is repo merge-queue: the merge-queue settings of a repo, read from the
-// undocumented GET /rest/merge-queue/latest/projects/P/repos/R/settings (found on the playground).
+// undocumented GET /rest/merge-queue/latest/projects/P/repos/R/settings (found on a live server).
 // The answer is a page, {values:[{id, enabled, maxConcurrentItems, branchMatcher{id, displayId,
-// type{id, name}, active}}]} (observed on the playground), read with every page.
+// type{id, name}, active}}]} (observed on a live server), read with every page.
 func repoMergeQueue(args []string) error {
 	fs, c := newFlags("repo merge-queue")
 	pos, err := parse(fs, args)
