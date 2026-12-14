@@ -26,6 +26,16 @@
 #   - with NOTARY_PROFILE set (a `xcrun notarytool store-credentials` profile)
 #     the .pkg and .dmg are notarized and stapled; this needs a signed .pkg.
 #
+# Build settings, from the environment (all optional; nothing company-specific is
+# built in):
+#   PKG_ID              installer/bundle id (default io.github.paulochang.bitbucket-cli)
+#   PLUGIN_MARKETPLACE  the plugin's marketplace name (default bitbucket-cli-marketplace);
+#                       the plugin id is bitbucket-cli@PLUGIN_MARKETPLACE (Info.plist BitbucketPluginID)
+#   PLUGIN_OWNER        marketplace owner and plugin author name (default bitbucket-cli)
+#   BITBUCKET_SERVER_URL  the Bitbucket server's https URL, offered by Bitbucket Setup when no
+#                       login is saved (Info.plist BitbucketDefaultServerURL) and named in the
+#                       plugin description and the installer README. Default empty: generic text.
+#
 # Output goes to dist/.
 set -euo pipefail
 
@@ -43,8 +53,25 @@ if [[ -z "$VERSION" ]]; then
 		exit 2
 	fi
 fi
-PKG_ID="io.github.paulochang.bitbucket-cli"
-PLUGIN_MARKETPLACE="bitbucket-cli-marketplace" # also in macos/BitbucketSetup.swift
+PKG_ID="${PKG_ID:-io.github.paulochang.bitbucket-cli}"
+PLUGIN_MARKETPLACE="${PLUGIN_MARKETPLACE:-bitbucket-cli-marketplace}"
+PLUGIN_OWNER="${PLUGIN_OWNER:-bitbucket-cli}"
+BITBUCKET_SERVER_URL="${BITBUCKET_SERVER_URL:-}"
+PLUGIN_ID="bitbucket-cli@$PLUGIN_MARKETPLACE"
+if [[ -n "$BITBUCKET_SERVER_URL" && ! "$BITBUCKET_SERVER_URL" =~ ^https://[^[:space:]\"\<\>\&\\]+$ ]]; then
+	echo "error: BITBUCKET_SERVER_URL must be an https URL without spaces or quotes, got '$BITBUCKET_SERVER_URL'" >&2
+	exit 2
+fi
+for v in PKG_ID PLUGIN_MARKETPLACE PLUGIN_OWNER; do
+	[[ "${!v}" =~ ^[A-Za-z0-9._\ -]+$ ]] || { echo "error: $v has characters outside A-Z a-z 0-9 . _ - and space" >&2; exit 2; }
+done
+if [[ -n "$BITBUCKET_SERVER_URL" ]]; then
+	SERVER_TEXT="Bitbucket Data Center ($BITBUCKET_SERVER_URL)"
+	LOGIN_URL="$BITBUCKET_SERVER_URL"
+else
+	SERVER_TEXT="your Bitbucket Data Center"
+	LOGIN_URL="https://bitbucket.example.com/git"
+fi
 DIST="dist"
 BUILD="$DIST/build"
 PKG="$DIST/bbs-$VERSION.pkg"
@@ -152,6 +179,8 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
 	<key>CFBundleVersion</key><string>$VERSION</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>BitbucketPluginID</key><string>$PLUGIN_ID</string>
+	<key>BitbucketDefaultServerURL</key><string>$BITBUCKET_SERVER_URL</string>
 </dict></plist>
 EOF
 
@@ -167,12 +196,12 @@ mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/bitbucke
 cp -R skill/bitbucket-cli/. "$PLUGIN/skills/bitbucket-cli/" # SKILL.md plus references/
 find "$PLUGIN/skills/bitbucket-cli" -name .DS_Store -delete
 stamp_skill_version "$PLUGIN/skills/bitbucket-cli/SKILL.md"
-DESC="Lets Claude use the bbs command: pull requests, code review, files, branches, commits and search on a Bitbucket Data Center (bitbucket.example.com)."
+DESC="Lets Claude use the bbs command: pull requests, code review, files, branches, commits and search on a $SERVER_TEXT."
 cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
 {
   "name": "$PLUGIN_MARKETPLACE",
   "description": "The bbs CLI's Claude Code plugin, installed by the bbs macOS installer.",
-  "owner": { "name": "bitbucket-cli" },
+  "owner": { "name": "$PLUGIN_OWNER" },
   "plugins": [
     { "name": "bitbucket-cli", "source": "./plugins/bitbucket-cli", "version": "$VERSION", "description": "$DESC" }
   ]
@@ -183,7 +212,7 @@ cat >"$PLUGIN/.claude-plugin/plugin.json" <<EOF
   "name": "bitbucket-cli",
   "version": "$VERSION",
   "description": "$DESC",
-  "author": { "name": "bitbucket-cli" }
+  "author": { "name": "$PLUGIN_OWNER" }
 }
 EOF
 if command -v claude >/dev/null; then
@@ -236,7 +265,7 @@ pkgbuild --root "$BUILD/root" --install-location / \
 echo "==> building $DMG"
 cp "$PKG" "$BUILD/dmg/Install bbs $VERSION.pkg"
 cat >"$BUILD/dmg/README.txt" <<EOF
-bbs $VERSION - command-line client for a Bitbucket Data Center (bitbucket.example.com/git)
+bbs $VERSION - command-line client for $SERVER_TEXT
 
 Install
   Double-click "Install bbs $VERSION.pkg". It installs /usr/local/bin/bbs
@@ -257,7 +286,7 @@ Set up
      came from.
 
      In Terminal instead:
-       bbs login --url https://bitbucket.example.com/git --token-stdin   (paste the token, then Ctrl-D)
+       bbs login --url $LOGIN_URL --token-stdin   (paste the token, then Ctrl-D)
        bbs check
   3. bbs help lists all commands.
   4. Using Claude Code? Click "Install" under Claude Code in Bitbucket Setup.
@@ -267,14 +296,14 @@ Set up
 
      In Terminal instead:
        claude plugin marketplace add /usr/local/share/bitbucket-cli/claude-plugin
-       claude plugin install bitbucket-cli@$PLUGIN_MARKETPLACE
+       claude plugin install $PLUGIN_ID
 
   If "bbs" is not found, open a new Terminal window. If "bbs" runs a
   different program, another one comes first on your PATH (for example
   ~/go/bin/bbs); see: which -a bbs
 
 Uninstall
-  claude plugin uninstall bitbucket-cli@$PLUGIN_MARKETPLACE
+  claude plugin uninstall $PLUGIN_ID
   claude plugin marketplace remove $PLUGIN_MARKETPLACE
   sudo rm /usr/local/bin/bbs
   sudo rm -rf /usr/local/share/bitbucket-cli

@@ -6,8 +6,15 @@ import SwiftUI
 let bbs = "/usr/local/bin/bbs"
 /// The plugin's directory marketplace, installed by the .pkg (scripts/package-macos.sh).
 let pluginMarketplaceDir = "/usr/local/share/bitbucket-cli/claude-plugin"
-let pluginID = "bitbucket-cli@bitbucket-cli-marketplace" // marketplace name: PLUGIN_MARKETPLACE in the script
-let defaultServer = "https://bitbucket.example.com/git"
+/// Build settings stamped into Info.plist by scripts/package-macos.sh (PLUGIN_MARKETPLACE, BITBUCKET_SERVER_URL).
+func plistString(_ key: String) -> String {
+    (Bundle.main.object(forInfoDictionaryKey: key) as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+}
+let pluginID: String = { let v = plistString("BitbucketPluginID"); return v.isEmpty ? "bitbucket-cli@bitbucket-cli-marketplace" : v }()
+/// The build's default server, possibly empty. The saved login's URL wins over it (see Setup.task).
+let defaultServer = plistString("BitbucketDefaultServerURL")
+let serverPlaceholder = "https://bitbucket.example.com"
 
 @main struct BitbucketSetup: App {
     @NSApplicationDelegateAdaptor(QuitOnClose.self) var delegate
@@ -52,17 +59,20 @@ struct Setup: View {
                 }.padding(.vertical, 4)
             }
             Section {
-                TextField("Bitbucket URL", text: $url, prompt: Text(defaultServer)).onSubmit(doCheck)
+                TextField("Bitbucket URL", text: $url, prompt: Text(serverPlaceholder)).onSubmit(doCheck)
                 SecureField("HTTP access token", text: $token, prompt: Text("Paste your token")).onSubmit(doCheck)
                 Text("Create the token in Bitbucket: profile picture, Manage account, HTTP access tokens, Create token. Read permission is the minimum; add repository write to let bbs act on pull requests.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Check", action: doCheck).disabled(busy || token.isEmpty)
+                    Button("Check", action: doCheck).disabled(busy || token.isEmpty || !urlOK)
                     Button("Save", action: save)
                         .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                        .disabled(busy || token.isEmpty)
+                        .disabled(busy || token.isEmpty || !urlOK)
+                }
+                if !cleanURL.isEmpty && !urlOK {
+                    Text("The URL must start with https://").font(.caption).foregroundStyle(.red)
                 }
             } footer: {
                 if let m = message {
@@ -87,11 +97,16 @@ struct Setup: View {
     }
 
     var cleanURL: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Only an https URL with a host is sent to bbs.
+    var urlOK: Bool {
+        guard let u = URLComponents(string: cleanURL) else { return false }
+        return u.scheme?.lowercased() == "https" && !(u.host ?? "").isEmpty
+    }
     var cleanToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Verifies the typed token without saving it.
     func doCheck() {
-        guard !cleanToken.isEmpty else { return }
+        guard !cleanToken.isEmpty, urlOK else { return }
         busy = true
         Task {
             defer { busy = false }
@@ -107,7 +122,7 @@ struct Setup: View {
 
     /// Checks a new token before saving it, so a typo never replaces a working one.
     func save() {
-        guard !cleanToken.isEmpty else { return }
+        guard !cleanToken.isEmpty, urlOK else { return }
         busy = true
         Task {
             defer { busy = false }

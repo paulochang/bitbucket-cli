@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-`bbs` is a token-efficient CLI, built mainly for AI agents, for a self-hosted Bitbucket Data Center 10.2.9 (https://bitbucket.example.com/git). Go 1.27, standard library only: don't add dependencies. Design decisions and observed server behaviour are recorded in `docs/ADR.md`; read it before changing how a command talks to the server.
+`bbs` is a token-efficient CLI, built mainly for AI agents, for a self-hosted Bitbucket Data Center 10.2.9 (the server comes from `bbs login`, Bitbucket Setup or `BITBUCKET_URL`; nothing company-specific is hard-coded, and real server or company values never go in the repo). Go 1.27, standard library only: don't add dependencies. Design decisions and observed server behaviour are recorded in `docs/ADR.md`; read it before changing how a command talks to the server.
 
 ## Commands
 
@@ -23,7 +23,7 @@ TEAM_ID=… NOTARY_PROFILE=… scripts/package-macos.sh  # reads VERSION (an arg
 scripts/release.sh [--dry-run]    # on a clean main equal to origin/main: checks VERSION, CHANGELOG.md and the tags, tags v$VERSION, runs package-macos.sh; never pushes
 ```
 
-Bitbucket Setup.app (`macos/BitbucketSetup.swift`) only drives the CLI: `bbs check --json --token-stdin` to verify, `bbs login --token-stdin` to save (token to the keychain), and `claude plugin ... --json` for the plugin. The token never goes in argv. `macos/scripts/postinstall` opens the app after a double-click install.
+Bitbucket Setup.app (`macos/BitbucketSetup.swift`) only drives the CLI: `bbs check --json --token-stdin` to verify, `bbs login --token-stdin` to save (token to the keychain), and `claude plugin ... --json` for the plugin. The token never goes in argv. `macos/scripts/postinstall` opens the app after a double-click install. Build settings come from the environment of `scripts/package-macos.sh` (listed in its header): `PKG_ID`, `PLUGIN_MARKETPLACE` (default `bitbucket-cli-marketplace`), `PLUGIN_OWNER`, `BITBUCKET_SERVER_URL` (empty by default). The script stamps them into the app's Info.plist as `BitbucketPluginID` and `BitbucketDefaultServerURL`; the app prefills its server field from the saved login (`bbs check`), else that key, else empty, and only accepts https.
 
 Playground write suite (`cmd/bbs/playground_test.go`, build tag `playground`): the only test code that writes to a server, and only to `~alice.example/bbs-playground` (`BBS_PLAYGROUND_REPO` may name another personal `~USER/repo`). It needs your go: it creates `bbs-pg-*` branches and commits files to them over REST (no git: branch-utils plus the browse PUT), opens, edits, merges and declines PRs and cleans up after itself.
 

@@ -67,7 +67,7 @@ func TestSkillDescription(t *testing.T) {
 		t.Errorf("description is %d bytes, over %d: keep it to one or two sentences", n, skillDescriptionMax)
 	}
 	low := strings.ToLower(d)
-	for _, w := range []string{"bitbucket", "bitbucket.example.com", "pull request", "tags", "compare", "build status", "reviewer", "proj/repo", "not github", "not the homebrew `bb`"} {
+	for _, w := range []string{"bitbucket", "pull request", "tags", "compare", "build status", "reviewer", "proj/repo", "not github", "not the homebrew `bb`"} {
 		if !strings.Contains(low, w) {
 			t.Errorf("description no longer mentions %q", w)
 		}

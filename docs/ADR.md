@@ -3,7 +3,7 @@
 Status: accepted. A copy lives in the codebase-memory index (`manage_adr`, project `<index-project>`); keep the two in sync.
 
 ## PURPOSE
-`bbs` is a token-efficient CLI for a self-hosted Bitbucket Data Center 10.2.9 (https://bitbucket.example.com/git), built mainly for AI agents.
+`bbs` is a token-efficient CLI for a self-hosted Bitbucket Data Center 10.2.9 (the server comes from `bbs login`, Bitbucket Setup or `BITBUCKET_URL`), built mainly for AI agents.
 - Most of its commands are reads: PRs, diffs, comments, files, code search, commits, branches and build status.
 - It also has a few write commands (pr create/edit/comment/comment edit/comment delete/thread reopen|resolve/task reopen|resolve/reviewer add|remove/reaction add|remove/approve/unapprove/needs-work/merge/decline, `build required add|edit|delete`, `repo default-tasks add|edit|delete`, and `api post|put|delete`). Every write is a dry run until `--apply`, and an agent adds `--apply` only after the user explicitly asks.
 - The companion skill is `~/.claude/skills/bitbucket-cli/SKILL.md`.

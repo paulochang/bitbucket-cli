@@ -1,6 +1,6 @@
 ---
 name: bitbucket-cli
-description: Use the `bbs` CLI for a self-hosted Bitbucket Data Center 10.2.9 (bitbucket.example.com): pull requests/PRs and code review, reading files and searching code in a remote repo, branches, tags, commits, compare, build status, any `PROJ/repo` reference (e.g. ACME/acme-site), and PR writes the user asks for (reply to, edit or delete a comment, retitle or retarget with `pr edit`, resolve or reopen threads and tasks, add or remove reviewers, approve, merge). NOT GitHub (no gh), and NOT the Homebrew `bb` at /opt/homebrew/bin/bb.
+description: Use the `bbs` CLI for a self-hosted Bitbucket Data Center 10.2.9: pull requests/PRs and code review, reading files and searching code in a remote repo, branches, tags, commits, compare, build status, any `PROJ/repo` reference (e.g. PROJ/my-repo), and PR writes the user asks for (reply to, edit or delete a comment, retitle or retarget with `pr edit`, resolve or reopen threads and tasks, add or remove reviewers, approve, merge). NOT GitHub (no gh), and NOT the Homebrew `bb` at /opt/homebrew/bin/bb.
 ---
 
 # bbs CLI (Bitbucket Data Center 10.2.9, REST 1.0)
@@ -13,7 +13,7 @@ The CLI reads real env vars (`BITBUCKET_URL`, `BITBUCKET_TOKEN` = PAT sent as Be
 
 | Variable | Holds |
 |---|---|
-| `BITBUCKET_URL` | server base URL, e.g. `https://bitbucket.example.com/git` |
+| `BITBUCKET_URL` | server base URL, as saved by `bbs login` or Bitbucket Setup (e.g. `https://bitbucket.example.com/git`) |
 | `BITBUCKET_TOKEN` | HTTP access token (Profile → Manage account → HTTP access tokens) |
 
 Provide them the way your machine provides secrets, or save the token once with the Bitbucket Setup app or `bbs login --token-stdin` (macOS keychain; a set env var still wins; never ask for the token in chat); `bbs check` verifies the configured login and `bbs logout` forgets it (`references/output-and-config.md`). A missing token makes every network command fail with a missing-token error. Run `bbs` from the directory whose repo it should infer, and **don't `cd` away** to load credentials: the working directory decides which repo is inferred.
