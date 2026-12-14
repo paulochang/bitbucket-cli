@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+
+- The skill's `description` is quoted in the frontmatter. Unquoted, its `10.2.9: ` made the YAML invalid (`mapping values are not allowed in this context`).
+
 ## 0.3.0 (2026-12-14)
 
 - Bitbucket Setup asks for the server URL (prefilled from the saved login, else a build default, else empty; https only). The package's server, ids and names are build settings of `scripts/package-macos.sh` (`BITBUCKET_SERVER_URL`, `PKG_ID`, `PLUGIN_MARKETPLACE`, `PLUGIN_OWNER`); the plugin's marketplace is `bitbucket-cli-marketplace`.

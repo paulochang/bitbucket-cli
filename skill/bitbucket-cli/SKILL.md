@@ -1,6 +1,6 @@
 ---
 name: bitbucket-cli
-description: Use the `bbs` CLI for a self-hosted Bitbucket Data Center 10.2.9: pull requests/PRs and code review, reading files and searching code in a remote repo, branches, tags, commits, compare, build status, any `PROJ/repo` reference (e.g. PROJ/my-repo), and PR writes the user asks for (reply to, edit or delete a comment, retitle or retarget with `pr edit`, resolve or reopen threads and tasks, add or remove reviewers, approve, merge). NOT GitHub (no gh), and NOT the Homebrew `bb` at /opt/homebrew/bin/bb.
+description: "Use the `bbs` CLI for a self-hosted Bitbucket Data Center 10.2.9: pull requests/PRs and code review, reading files and searching code in a remote repo, branches, tags, commits, compare, build status, any `PROJ/repo` reference (e.g. PROJ/my-repo), and PR writes the user asks for (reply to, edit or delete a comment, retitle or retarget with `pr edit`, resolve or reopen threads and tasks, add or remove reviewers, approve, merge). NOT GitHub (no gh), and NOT the Homebrew `bb` at /opt/homebrew/bin/bb."
 ---
 
 # bbs CLI (Bitbucket Data Center 10.2.9, REST 1.0)
