@@ -162,6 +162,6 @@ cat <<EOT
 
 Next steps:
   git push origin $tag
-  upload dist/bbs-$version.dmg to the release page
-  paste the $version section of CHANGELOG.md there
+  awk '/^## $version /{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md |
+    gh release create $tag dist/bbs-$version.dmg --verify-tag --title "bbs $version" --notes-file -
 EOT
