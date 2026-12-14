@@ -9,3 +9,5 @@
 /docs/plan-*.md
 /docs/Impl_plan_*.md
 /docs/feature-request-*.md
+
+/dist/

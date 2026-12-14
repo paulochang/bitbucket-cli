@@ -16,7 +16,14 @@ go install ./cmd/bbs                                        # reinstall ~/go/bin
 # Live read-only suite against the real server (about 10s); needs BITBUCKET_URL and BITBUCKET_TOKEN set.
 # -count=1 skips cached results.
 BBS_LIVE=1 go test -tags live -count=1 -run Live ./cmd/bbs/
+
+# macOS packaging (macos/, scripts/; mirrors jira-cli)
+scripts/make-icon.sh              # after editing macos/AppIcon.svg: regenerate macos/AppIcon.icns (needs rsvg-convert from Homebrew), then commit both
+TEAM_ID=… NOTARY_PROFILE=… scripts/package-macos.sh  # reads VERSION (an argument or $VERSION overrides, for test builds): dist/bbs-VERSION.pkg (installs /usr/local/bin/bbs, /Applications/Bitbucket Setup.app and the Claude Code plugin in /usr/local/share/bitbucket-cli/claude-plugin) inside dist/bbs-VERSION.dmg, plus dist/bitbucket-cli-VERSION.plugin and dist/bitbucket-cli-skill-VERSION.zip for a manual upload to the Claude app; signs/notarizes when identities and the profile exist; needs Xcode's swiftc
+scripts/release.sh [--dry-run]    # on a clean main equal to origin/main: checks VERSION, CHANGELOG.md and the tags, tags v$VERSION, runs package-macos.sh; never pushes
 ```
+
+Bitbucket Setup.app (`macos/BitbucketSetup.swift`) only drives the CLI: `bbs check --json --token-stdin` to verify, `bbs login --token-stdin` to save (token to the keychain), and `claude plugin ... --json` for the plugin. The token never goes in argv. `macos/scripts/postinstall` opens the app after a double-click install.
 
 Playground write suite (`cmd/bbs/playground_test.go`, build tag `playground`): the only test code that writes to a server, and only to `~alice.example/bbs-playground` (`BBS_PLAYGROUND_REPO` may name another personal `~USER/repo`). It needs your go: it creates `bbs-pg-*` branches and commits files to them over REST (no git: branch-utils plus the browse PUT), opens, edits, merges and declines PRs and cleans up after itself.
 
@@ -32,7 +39,7 @@ The admin token is a personal token that also reaches other repos, so the suite 
 
 The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
 
-To try a command against the server, `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and `BITBUCKET_TOKEN` (HTTP access token) must be in the environment, provided however the machine provides secrets. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
+To try a command against the server, bbs needs `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and an HTTP access token: either both in the environment (`BITBUCKET_TOKEN` wins over a saved token) or saved once with Bitbucket Setup.app / `bbs login --token-stdin` (macOS keychain). The live and playground suites always need both in the environment. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
 
 ## Hard rules
 
@@ -70,6 +77,8 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - Errors decode to `error: bitbucket: HTTP <code>: msg`, HTML 404s get friendlier messages (including `comment #C not found in PR N`), a 401 without a JSON message reads as a rejected token naming its source, any 3xx is an error naming the redirect target (no request follows redirects), and `NNN Unknown Reason` HTML pages read as the status text. `Error.Exceptions` holds the `exceptionName`s, and `Client.TokenFrom` (from `Config.TokenFrom`) names the token source for `Username()`.
   - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
 - **`internal/config`:** reads `BITBUCKET_URL`, `BITBUCKET_TOKEN`, `BITBUCKET_INSECURE`, `BITBUCKET_CA_FILE` and `BITBUCKET_CONFIG` (a file path) from the environment, or from `~/.config/bitbucket-cli/config.json`. It deliberately never loads `.env`. `LogPath()` gives the usage log: `BBS_LOG_FILE` when non-empty, else `bbs.log` next to the config file (`""` = logging off). `BBS_LOG=off|all` switches logging off or to log successes too.
+  - **Token precedence:** `BITBUCKET_TOKEN` > a token in `config.json` > the macOS keychain (`keychain.go`: service `bitbucket-cli`, account = `Origin(URL)`, written through `security -i` on stdin; the package var `config.Keychain` is nil off darwin and tests replace it). The keychain is read only when `config.json` has `"token_in_keychain": true` and no env/file token exists. A `BITBUCKET_URL` (or `check --url`) naming another origin than the saved URL never gets the saved token, file or keychain. `Config.TokenFrom` is `BITBUCKET_TOKEN`, `stdin`, `keychain (bitbucket-cli)` or the config path. Tests stay off the real keychain: `login_test.go` has an `init` that sets `config.Keychain = nil` (not a `TestMain`: the live and playground suites have their own), and keychain tests install a fake.
+  - `login --token-stdin`, `check [--token-stdin]` and `logout` (`cmd/bbs/login.go`) manage that state. They write local files and the keychain, not the server, so they are not `(write)` and have no `--apply`; `login` and `logout` are in `liveDenied`. The token is read from stdin only: bbs logs argv, so there is no `--token VALUE`.
 
 ### Server quirks that shape the code
 
@@ -105,7 +114,7 @@ The skill documents this contract to agents, so any change to it is user-facing.
 
 ## Keep in sync when behaviour changes
 
-- `skill/bitbucket-cli/` (`SKILL.md` plus `references/*.md`): `~/.claude/skills/bitbucket-cli` is a symlink to this directory, so edit it here and commit; other sessions load it live, so keep it correct at every save. `SKILL.md` stays small (its byte budget is pinned in `skill_structure_test.go`); long rows and edge cases go in `references/`, each linked from `SKILL.md`. It records measured output, not assumptions; check claims against the live server.
+- `skill/bitbucket-cli/` (`SKILL.md` plus `references/*.md`): the skill reaches sessions through the bitbucket-cli Claude Code plugin, built from this directory by `scripts/package-macos.sh` and installed by Bitbucket Setup.app, so a skill change needs a `VERSION` bump and a rebuilt package or plugin update to take effect. `SKILL.md` stays small (its byte budget is pinned in `skill_structure_test.go`); long rows and edge cases go in `references/`, each linked from `SKILL.md`. It records measured output, not assumptions; check claims against the live server.
 - Before editing the skill, check `bbs log --group --kind unknown` and `--kind usage` for wording that agents get wrong.
 - `docs/ADR.md` and the index ADR copy.
 - Reinstall the binary with `go install ./cmd/bbs`.
