@@ -74,6 +74,27 @@ func TestSkillDescription(t *testing.T) {
 	}
 }
 
+// Prevents: a frontmatter that is not valid YAML. An unquoted description with
+// ": " or " #" in it fails with "mapping values are not allowed in this
+// context", so a one-line description must be double-quoted (with no `"` or
+// `\` inside, which would need escaping); a `>` or `|` block is fine.
+func TestSkillDescriptionIsValidYAML(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^description:[ \t]*(.*)$`).FindStringSubmatch(readDoc(t, skillPath))
+	if m == nil {
+		t.Fatal("SKILL.md has no `description:` frontmatter line")
+	}
+	v := strings.TrimSpace(m[1])
+	if strings.HasPrefix(v, ">") || strings.HasPrefix(v, "|") {
+		return
+	}
+	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		t.Fatalf("description must be a double-quoted string or a > / | block, got %.40q…", v)
+	}
+	if strings.ContainsAny(v[1:len(v)-1], "\"\\") {
+		t.Errorf("description contains \" or \\, which would need YAML escaping")
+	}
+}
+
 // Prevents: a link (in SKILL.md or a reference, resolved against that file's
 // own folder) to a file that does not exist, and a reference file SKILL.md
 // never links (the agent only finds a reference through SKILL.md).
