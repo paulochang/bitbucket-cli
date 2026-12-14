@@ -33,6 +33,9 @@ var liveDenied = map[string]bool{
 	// build required add|edit|delete and repo default-tasks add|edit|delete (see liveReadGroups).
 	// As with "task", a bare argv token "add" is refused too.
 	"add": true,
+	// login and logout write the user's keychain item and config file, not the
+	// server, but the live suite must never overwrite them either (`check` is a read).
+	"login": true, "logout": true,
 }
 
 // liveReadGroups are write groups whose bare form is a read: `build required` and
@@ -73,6 +76,9 @@ func TestLiveRefused(t *testing.T) {
 		{[]string{"pr", "comment", "edit", "P/r", "9", "5"}, true},
 		{[]string{"pr", "comment", "delete", "P/r", "9", "5"}, true},
 		{[]string{"pr", "edit", "P/r", "9", "--title", "x"}, true},
+		{[]string{"login", "--token-stdin"}, true},
+		{[]string{"logout"}, true},
+		{[]string{"check", "--json"}, false},
 		{[]string{"pr", "thread", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "task", "resolve", "P/r", "9", "5"}, true},
 		{[]string{"pr", "reviewer", "add", "P/r", "9", "u"}, true},

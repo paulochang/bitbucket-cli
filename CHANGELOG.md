@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (2026-12-14)
+
+- New `bbs login [--url URL] --token-stdin`: verifies the token read from stdin (the call `bbs me` makes), then saves the URL in the config file and the token in the macOS keychain (service `bitbucket-cli`, account = the URL's origin), with a `token_in_keychain` marker in the file. If the keychain fails the token stays in the 0600 file with a `warning:`. There is no `--token VALUE` flag: bbs logs argv.
+- New `bbs check [--url URL] [--token-stdin] [--json]`: verifies the configured (or stdin) token without saving anything and prints `url`, `user`, `name`, `version` and `token` (its source: `stdin`, `BITBUCKET_TOKEN`, `keychain (bitbucket-cli)` or the config path); `--json` is one object with `tokenSource`.
+- New `bbs logout`: deletes the keychain item and the token and marker of the config file (the URL stays).
+- The token is now `BITBUCKET_TOKEN`, then the config file, then the keychain (read only when the file has the marker). Breaking: a `BITBUCKET_URL` for another server than the saved one no longer picks up the saved token from the config file (it never could from the keychain), nor its `insecure`/`ca_file`; a saved token with no saved URL is never sent to a `BITBUCKET_URL`. `login --url` for another server drops the saved TLS exceptions unless `--insecure`/`--ca-file` are given. `logout` clears a token even when no URL is saved and touches the keychain only when the marker is set. The missing-credentials error now reads `no credentials configured (run Bitbucket Setup or bbs login --token-stdin, or set BITBUCKET_TOKEN)`. A 401 names `keychain (bitbucket-cli)` or `stdin` as the token source.
 ## 0.2.0 (2026-12-13)
 
 - Version 0.2.0 targets the Bitbucket Data Center 10.2 REST API.

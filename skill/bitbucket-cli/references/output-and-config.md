@@ -34,3 +34,12 @@ The context path `/git` is auto-detected (root 302s to `/git/`) and cached in `~
 ## Usage log
 
 The log is `~/.config/bitbucket-cli/bbs.log` (override with `BBS_LOG_FILE`). Its `kind` is `unknown` (unknown command or subcommand), `usage` (bad flags or positionals), `api` (an HTTP error, with its status) or `error`. Redaction also replaces every word following a redacted value up to the next flag (unquoted text spills into positionals); the token is never in argv. `BBS_LOG=all` also logs successful runs (kind `ok`) and `-h` (kind `help`). Logging never changes output or exit code, and the file rotates to `bbs.log.1` above 1 MiB (under a lock on `bbs.log.lock`, so parallel runs are safe). Records are capped at 4000 bytes. Nothing is sent anywhere. Check `bbs log --group --kind unknown` and `--kind usage` before editing this skill.
+
+## Saved login: `login`, `check`, `logout`
+
+These write local state only (config file, macOS keychain), never the server, so they have no `--apply`. The token is read from stdin and never from argv (bbs logs argv).
+
+- `printf %s "$TOKEN" | bbs login [--url URL] --token-stdin`: verifies the token first (the call `bbs me` makes; nothing is saved when it fails, exit 1), then saves the URL in `~/.config/bitbucket-cli/config.json` (0600) and the token in the keychain (service `bitbucket-cli`, account = the URL's scheme://host[:port]), marking `"token_in_keychain": true` and removing any token from the file. If the keychain fails, the token stays in the file and stderr says `warning: ...`. Stdout: `logged in as USER at URL (token in keychain)` or `(token in PATH)`. `--url` defaults to `BITBUCKET_URL`, else the saved URL; none is a usage error (exit 2), as is an empty stdin.
+- `bbs check [--url URL] [--token-stdin] [--json]`: verifies without saving. Text: `url`, `user`, `name`, `version`, `token` (its source: `stdin`, `BITBUCKET_TOKEN`, `keychain (bitbucket-cli)` or the config file path). `--json` is one object `{"url","user","name","version","tokenSource"}`. A failure is `error: ...` on stderr, exit 1, nothing on stdout.
+- `bbs logout`: deletes the keychain item and the token and marker of the config file (the URL stays); `nothing to do: no saved login` on stderr when nothing is saved.
+- Token precedence: `BITBUCKET_TOKEN`, then a token in the config file, then the keychain (read only when the file has the marker). A `BITBUCKET_URL` (or `--url`) for another server than the saved one never gets the saved token, from file or keychain. A 401 names the source: `(token from keychain (bitbucket-cli))`.

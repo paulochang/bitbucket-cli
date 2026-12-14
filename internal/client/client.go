@@ -142,6 +142,10 @@ func (e *Error) tokenSource() string {
 		return ""
 	case e.TokenFrom == "BITBUCKET_TOKEN":
 		return " (token from BITBUCKET_TOKEN)"
+	case e.TokenFrom == "stdin":
+		return " (token from stdin)"
+	case e.TokenFrom == config.TokenFromKeychain:
+		return " (token from " + e.TokenFrom + ")"
 	}
 	return " (token from config file " + e.TokenFrom + ")"
 }
@@ -169,7 +173,7 @@ func New(cfg *config.Config) (*Client, error) {
 		return nil, fmt.Errorf("no Bitbucket URL configured (set BITBUCKET_URL)")
 	}
 	if cfg.Token == "" {
-		return nil, fmt.Errorf("no credentials configured (set BITBUCKET_TOKEN)")
+		return nil, fmt.Errorf("no credentials configured (run Bitbucket Setup or bbs login --token-stdin, or set BITBUCKET_TOKEN)")
 	}
 	tlsCfg := &tls.Config{InsecureSkipVerify: cfg.Insecure}
 	if cfg.CAFile != "" {

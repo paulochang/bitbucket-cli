@@ -36,6 +36,7 @@ var helpBudget = map[string]int{
 	"build required delete":     230,   // 197
 	"build required edit":       1010,  // 877
 	"build status":              220,   // 190
+	"check":                     340,   // 294 (0.3.0)
 	"commit":                    330,   // 279
 	"commit diff":               310,   // 266
 	"commit list":               500,   // 434
@@ -46,6 +47,8 @@ var helpBudget = map[string]int{
 	"file find":                 340,   // 287
 	"file ls":                   670,   // 579
 	"log":                       800,   // 693
+	"login":                     380,   // 332 (0.3.0)
+	"logout":                    140,   // 117 (0.3.0)
 	"me":                        110,   // 95
 	"pr":                        6020,  // 5229
 	"pr approve":                340,   // 291

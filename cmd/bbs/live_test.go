@@ -294,6 +294,13 @@ func TestLiveServerInfoAndMe(t *testing.T) {
 		m := liveKV(ok(t, "me"))
 		needKeys(t, m, "username")
 	})
+	t.Run("check", func(t *testing.T) {
+		m := liveKV(ok(t, "check"))
+		needKeys(t, m, "url", "user", "version", "token")
+		if m["token"] != "BITBUCKET_TOKEN" {
+			t.Errorf("token source %q, want BITBUCKET_TOKEN (the temporary config holds none)", m["token"])
+		}
+	})
 }
 
 func TestLiveDiscovery(t *testing.T) {
