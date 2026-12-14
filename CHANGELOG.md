@@ -2,6 +2,7 @@
 
 ## 0.3.0 (2026-12-14)
 
+- Bitbucket Setup's window opens at 600×760 and can be made larger, so the signed-in and plugin sections fit without scrolling.
 - New `bbs login [--url URL] --token-stdin`: verifies the token read from stdin (the call `bbs me` makes), then saves the URL in the config file and the token in the macOS keychain (service `bitbucket-cli`, account = the URL's origin), with a `token_in_keychain` marker in the file. If the keychain fails the token stays in the 0600 file with a `warning:`. There is no `--token VALUE` flag: bbs logs argv.
 - New `bbs check [--url URL] [--token-stdin] [--json]`: verifies the configured (or stdin) token without saving anything and prints `url`, `user`, `name`, `version` and `token` (its source: `stdin`, `BITBUCKET_TOKEN`, `keychain (bitbucket-cli)` or the config path); `--json` is one object with `tokenSource`.
 - New `bbs logout`: deletes the keychain item and the token and marker of the config file (the URL stays).

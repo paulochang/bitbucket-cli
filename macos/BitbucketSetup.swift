@@ -13,8 +13,11 @@ let defaultServer = "https://bitbucket.example.com/git"
     @NSApplicationDelegateAdaptor(QuitOnClose.self) var delegate
     init() { signal(SIGPIPE, SIG_IGN) } // a child that exits early must not kill the app
     var body: some Scene {
-        Window("Bitbucket Setup", id: "setup") { Setup().frame(width: 520, height: 560) }
-            .windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
+        // Tall enough for the signed-in and plugin sections without scrolling; resizable
+        // beyond that minimum.
+        Window("Bitbucket Setup", id: "setup") { Setup().frame(minWidth: 600, minHeight: 760) }
+            .defaultSize(width: 600, height: 760)
+            .windowResizability(.contentMinSize).windowStyle(.hiddenTitleBar)
     }
 }
 
