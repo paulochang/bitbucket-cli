@@ -3,7 +3,8 @@
 # binary in a .pkg that installs /usr/local/bin/bbs and /Applications/Bitbucket
 # Setup.app (macos/BitbucketSetup.swift: enter the URL and an access token, check it, save it; install
 # the Claude Code plugin), opened after a double-click install
-# (macos/scripts/postinstall), plus the bitbucket-cli skill as a Claude Code plugin
+# (macos/scripts/postinstall, which also moves the app back into place when
+# Installer put it in "Bitbucket Setup.localized" next to an older bundle id), plus the bitbucket-cli skill as a Claude Code plugin
 # in /usr/local/share/bitbucket-cli/claude-plugin. The .pkg is wrapped in a .dmg.
 # The plugin and the bare skill also come out as bitbucket-cli-VERSION.plugin and
 # bitbucket-cli-skill-VERSION.zip, for a manual upload to the Claude app.
