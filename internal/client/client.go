@@ -59,6 +59,7 @@ type Error struct {
 var (
 	prCommentPathRe = regexp.MustCompile(`/pull-requests/(\d+)/(?:comments|blocker-comments)/(\d+)`)
 	prPathRe        = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)/pull-requests/(\d+)`)
+	attachPathRe    = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)/attachments/(\d+)`)
 	repoPathRe      = regexp.MustCompile(`/projects/([^/]+)/repos/([^/]+)`)
 )
 
@@ -69,6 +70,9 @@ func notFound(path string) string {
 	}
 	if m := prPathRe.FindStringSubmatch(path); m != nil {
 		return fmt.Sprintf("PR %s not found in %s/%s", m[3], m[1], m[2])
+	}
+	if m := attachPathRe.FindStringSubmatch(path); m != nil {
+		return fmt.Sprintf("attachment %s not found in %s/%s", m[3], m[1], m[2])
 	}
 	if m := repoPathRe.FindStringSubmatch(path); m != nil {
 		return fmt.Sprintf("not found: %s/%s", m[1], m[2])
@@ -334,12 +338,17 @@ func (c *Client) Username() (string, error) {
 }
 
 func (c *Client) request(method, path string, query url.Values, body io.Reader, hasBody bool, accept string, readPost bool) ([]byte, error) {
+	data, _, err := c.requestH(method, path, query, body, hasBody, accept, readPost)
+	return data, err
+}
+
+func (c *Client) requestH(method, path string, query url.Values, body io.Reader, hasBody bool, accept string, readPost bool) ([]byte, http.Header, error) {
 	if method != "GET" && method != "HEAD" && !c.Writes && !readPost {
-		return nil, fmt.Errorf("internal: write blocked without --apply (%s %s)", method, path)
+		return nil, nil, fmt.Errorf("internal: write blocked without --apply (%s %s)", method, path)
 	}
 	base, err := c.Base()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	u := base + path
 	if len(query) > 0 {
@@ -347,7 +356,7 @@ func (c *Client) request(method, path string, query url.Values, body io.Reader, 
 	}
 	req, err := http.NewRequest(method, u, body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
@@ -356,12 +365,18 @@ func (c *Client) request(method, path string, query url.Values, body io.Reader, 
 	return c.send(req, accept)
 }
 
-func (c *Client) send(req *http.Request, accept string) ([]byte, error) {
+// GetBytes returns a GET body untouched together with the response headers (a
+// file download: the caller reads Content-Type and Content-Disposition).
+func (c *Client) GetBytes(path string, query url.Values) ([]byte, http.Header, error) {
+	return c.requestH("GET", path, query, nil, false, "*/*", false)
+}
+
+func (c *Client) send(req *http.Request, accept string) ([]byte, http.Header, error) {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", accept)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if u := resp.Header.Get("X-AUSERNAME"); u != "" {
@@ -369,7 +384,7 @@ func (c *Client) send(req *http.Request, accept string) ([]byte, error) {
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.StatusCode >= 300 {
 		err := parseError(resp.StatusCode, data).(*Error)
@@ -386,9 +401,9 @@ func (c *Client) send(req *http.Request, accept string) ([]byte, error) {
 			}
 			err.User = c.username
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	return data, nil
+	return data, resp.Header, nil
 }
 
 func parseError(status int, data []byte) error {

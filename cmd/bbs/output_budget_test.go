@@ -22,12 +22,14 @@ const goldenDir = "testdata/golden"
 // plus about 15%, rounded up to 10. The comment is the measured size (2026-12-13, 0.1.0). Trim the
 // help instead of raising a budget; raise one only on purpose, with its measured size.
 var helpBudget = map[string]int{
-	"":                          12090, // 10508
+	"":                          12460, // 10508; 12449 with attachment (0.4.0)
 	"api":                       550,   // 473
 	"api delete":                490,   // 425
 	"api get":                   410,   // 355
 	"api post":                  490,   // 425
 	"api put":                   490,   // 425
+	"attachment":                390,   // 378 (0.4.0)
+	"attachment get":            720,   // 703 (0.4.0)
 	"branch":                    120,   // 100
 	"branch list":               300,   // 260
 	"build":                     950,   // 824
