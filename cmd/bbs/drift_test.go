@@ -369,6 +369,8 @@ func TestDriftDocFlagsAreRegistered(t *testing.T) {
 	allow := map[string]bool{
 		"--details": true, // "No `branch list --details`" in Known gaps
 		"--suggest": true, // "There is no `--suggest` flag"
+		"--dry-run": true, // a scripts/release.sh flag in the README release steps
+		"--forget":  true, // `pkgutil --forget` in the README uninstall steps (same as the .dmg README.txt)
 		"--version": true, // the root flag (run in main.go), not a leaf flag
 	}
 	docs := skillFiles(t)
