@@ -77,11 +77,23 @@ func capture(f func()) string {
 	old := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
+	done := drain(r)
 	f()
 	w.Close()
 	os.Stdout = old
-	b, _ := io.ReadAll(r)
-	return string(b)
+	return <-done
+}
+
+// drain reads r to EOF in the background, so a write larger than the pipe
+// buffer (16 KB on macOS, less under memory pressure) never blocks f.
+func drain(r *os.File) <-chan string {
+	done := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(r)
+		r.Close()
+		done <- string(b)
+	}()
+	return done
 }
 
 func TestPrintTSVAndMore(t *testing.T) {
@@ -128,11 +140,11 @@ func captureBoth(f func()) (string, string) {
 	old := os.Stderr
 	r, w, _ := os.Pipe()
 	os.Stderr = w
+	done := drain(r)
 	out := capture(f)
 	w.Close()
 	os.Stderr = old
-	b, _ := io.ReadAll(r)
-	return out, string(b)
+	return out, <-done
 }
 
 func runBoth(args ...string) (string, string, error) {
