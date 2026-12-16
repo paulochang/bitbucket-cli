@@ -86,7 +86,7 @@ if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
 fi
 
 # The shipped skill must not link a file that is missing. Every relative
-# markdown link (resolved from the file that holds it) and every
+# markdown link without a URI scheme (resolved from the file that holds it) and every
 # references/NAME.md path (from the skill root) has to exist. Runs before
 # anything is built.
 check_skill_links() { # $1 = the skill directory
@@ -94,7 +94,9 @@ check_skill_links() { # $1 = the skill directory
 	while IFS= read -r f; do
 		while IFS= read -r t; do
 			t="${t%%#*}"
-			case "$t" in "" | http://* | https://* | mailto:* | /*) continue ;; esac
+			case "$t" in "" | /*) continue ;; esac
+			# A target with a URI scheme (https:, mailto:, attachment:) is not a file.
+			[[ "$t" =~ ^[A-Za-z][A-Za-z0-9+.-]*: ]] && continue
 			[[ -e "$(dirname "$f")/$t" ]] || { echo "error: $f links $t, which does not exist" >&2; bad=1; }
 		done < <(grep -oE '\]\([^)[:space:]]+\)' "$f" | sed -E 's/^\]\(//; s/\)$//' || true)
 		while IFS= read -r t; do
