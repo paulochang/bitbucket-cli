@@ -11,7 +11,7 @@ go build ./... && go vet ./... && go vet -tags live ./...   # vet the opt-in liv
 gofmt -l .                                                  # must print nothing
 go test ./...                                               # unit tests, httptest fakes, no network
 go test ./cmd/bbs/ -run TestPrCommentsActivityAnchor -v            # a single test
-go install ./cmd/bbs                                        # reinstall ~/go/bin/bbs (on PATH) after any change
+go run ./cmd/bbs <command>                                  # try a change without installing; install bbs only from the .pkg (a ~/go/bin/bbs shadows /usr/local/bin/bbs on PATH: remove a stale one)
 
 # Live read-only suite against the real server (about 10s); needs BITBUCKET_URL and BITBUCKET_TOKEN set.
 # -count=1 skips cached results.
@@ -25,14 +25,14 @@ scripts/release.sh [--dry-run]    # on a clean main equal to origin/main: checks
 
 Bitbucket Setup.app (`macos/BitbucketSetup.swift`) only drives the CLI: `bbs check --json --token-stdin` to verify, `bbs login --token-stdin` to save (token to the keychain), and `claude plugin ... --json` for the plugin. The token never goes in argv. `macos/scripts/postinstall` first puts the app at `/Applications/Bitbucket Setup.app`: when that path holds a Setup app with another bundle id (the old `biz.netcentric.bitbucket-cli.setup`), Installer never replaces it but installs the new one as `Bitbucket Setup.localized/Bitbucket Setup.app` (`-1.localized`, ...), and it decides that before any script runs, so a preinstall can't help. The script moves the newest copy into place and deletes the leftover folders, touching only bundle ids that end in `.bitbucket-cli.setup` (tested in `scripts/postinstall_test.go`); then it opens the app after a double-click install. Build settings come from the environment of `scripts/package-macos.sh` (listed in its header): `PKG_ID`, `PLUGIN_MARKETPLACE` (default `bitbucket-cli-marketplace`), `PLUGIN_OWNER`, `BITBUCKET_SERVER_URL` (empty by default). The script stamps them into the app's Info.plist as `BitbucketPluginID` and `BitbucketDefaultServerURL`; the app prefills its server field from the saved login (`bbs check`), else that key, else empty, and only accepts https.
 
-The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`.
+The live suite's fixtures are live data, so they can change. Override them with `BBS_LIVE_REPO=PROJ/repo`, `BBS_LIVE_PR=ID`, `BBS_LIVE_COMMENTS=PROJ/repo:ID` and `BBS_LIVE_SEARCH=TERM`. The `attachment get` check has no default fixture: it runs only with `BBS_LIVE_ATTACHMENT=PROJ/repo:ID` and is skipped otherwise.
 
 To try a command against the server, bbs needs `BITBUCKET_URL` (e.g. `https://bitbucket.example.com/git`) and an HTTP access token: either both in the environment (`BITBUCKET_TOKEN` wins over a saved token) or saved once with Bitbucket Setup.app / `bbs login --token-stdin` (macOS keychain). The live suite always needs both in the environment. The CLI never reads a dotenv file itself. Don't `cd` to load credentials: the working directory decides which repo is inferred. Example: `bbs pr view ACME/acme-site 4711`.
 
 ## Hard rules
 
 - **`.env` holds several unrelated secrets.** Never print it, in whole or in part. Only source it. The global env-guard hook blocks other uses; switch to an allowed form rather than working around it.
-- **Treat the live server as production.** Only run read commands against it, Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|approve|unapprove|needs-work|merge|decline` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest only.
+- **Treat the live server as production.** Only run read commands against it. Never run `pr create|edit|comment|comment edit|comment delete|thread|task|reviewer|reaction|approve|unapprove|needs-work|merge|decline`, `build required add|edit|delete`, `repo default-tasks add|edit|delete` or `api post|put|delete` as a test (`pr comment view` and `api get` are the reads in that group), nor `login`/`logout` (they overwrite the saved keychain token and config). A write without `--apply` is a dry run and sends nothing, but the live guard still refuses it. Write commands are tested with httptest in the committed suites. The only code that writes to a real server is an optional, untracked local suite, `cmd/bbs/playground_local_test.go` (build tag `playground`, excluded via `.git/info/exclude`), which writes only to the throwaway repo named in `BBS_PLAYGROUND_REPO` and cleans up after itself; never point it at a shared repo and never combine it with the `live` tag.
 - **Commit messages:** one line, no body, no trailers, no ticket prefix.
 
 ## Codebase index
@@ -45,7 +45,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
 ## Architecture
 
 - **Command registry (`cmd/bbs/main.go`):**
-  - Each command file (`core.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `search.go`, `log.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
+  - Each command file (`core.go`, `login.go`, `version.go`, `pr.go`, `code.go`, `commit.go`, `file.go`, `attachment.go`, `search.go`, `api.go`, `log.go`) calls `register(cmd{name, order, usage, run})` from `init()`.
   - `main.go` builds the top-level and per-group help from that registry, so adding a command never touches `main.go`. `usage` is the help text, so keep it accurate.
   - Group commands route subcommands through `dispatch(name, subs{...}, args)` in `util.go`; `dispatchOr` adds a default handler for a command that is also a group (`pr comment` runs `prComment` unless the first word is `view`/`edit`/`delete`). Nested groups (`pr thread`, `pr task`, `pr reviewer`) pass a two-word name, and their `-h` prints the matching lines of the parent's usage; `flagUsage` matches usage lines word by word, so `pr comment view -h` finds its own line.
 - **Per-command plumbing (`cmd/bbs/util.go`):**
@@ -60,7 +60,7 @@ The repo is indexed in codebase-memory-mcp as project `<index-project>`. Use `se
   - Because of this, branch-like values go in flags (`--at`, `--branch`, `--from`, `--to`), never positionals.
   - Exception: `pr approve|unapprove|needs-work|merge|decline` take `ID...`, so there a first positional containing `/` is `PROJ/repo` and every other positional must be a PR id (`prBatch`; anything else is a usage error before any request).
 - **`internal/client`:**
-  - `Get`, `GetPaged` (follows `nextPageStart`, 100 per page, up to `--limit`), `GetText` (`/raw/`), `GetPlain`, `Post`, `Put` and `Delete`.
+  - `Get`, `GetPaged` (follows `nextPageStart`, 100 per page, up to `--limit`), `GetText` (`/raw/`), `GetPlain`, `GetBytes` (the body untouched plus the response headers, `Accept: */*`; `attachment get`), `Post`, `Put` and `Delete`, plus `Raw` (`api get|post|put|delete`) and `ReadPost` (a POST that only reads, used by `search`).
   - `GetPlain` fetches text diffs and must send exactly `Accept: text/plain`, or the server returns JSON or 406.
   - Errors decode to `error: bitbucket: HTTP <code>: msg`, HTML 404s get friendlier messages (including `comment #C not found in PR N`), a 401 without a JSON message reads as a rejected token naming its source, any 3xx is an error naming the redirect target (no request follows redirects), and `NNN Unknown Reason` HTML pages read as the status text. `Error.Exceptions` holds the `exceptionName`s, and `Client.TokenFrom` (from `Config.TokenFrom`) names the token source for `Username()`.
   - `detect.go` finds the `/git` context path and caches it in `cache.json`, next to the config file.
@@ -74,6 +74,7 @@ Details are in the ADR PATTERNS section.
 
 - **Commit diffs:** commit changes and diffs need `since=<first parent>`, or a merge commit comes back empty (a single-parent commit does not need it as of 10.2.9, but the code always sends it).
 - **Compare:** the compare API's `from`/`to` are inverted; `compare` swaps them so the CLI keeps git's meaning. The API returns JSON only, so `compare --diff` is rendered client-side in `commit.go`.
+- **Attachments:** downloads work with a token (`GET .../attachments/{id}` returns the file with its own Content-Type; `.../metadata` gave 404 on 10.2.9). Uploads are not possible with a token: the 10.2 spec has no upload endpoint, and the web UI's `POST /projects/KEY/repos/slug/attachments` (personal repos: `/users/SLUG/repos/slug/attachments`) accepts only a browser session, because the server ignores the token outside `/rest/`. So bbs has no upload, and the skill sends the user to the browser. Don't add a session-cookie workaround.
 - **PR comments:** inline anchors come from each activity's `commentAnchor` (as of 10.2.9 the comment object also carries an equal `anchor`, which the code does not read). All activity pages are fetched, because threads span pages.
 
 ## Output contract
@@ -104,5 +105,7 @@ The skill documents this contract to agents, so any change to it is user-facing.
 
 - `skill/bitbucket-cli/` (`SKILL.md` plus `references/*.md`): the skill reaches sessions through the bitbucket-cli Claude Code plugin, built from this directory by `scripts/package-macos.sh` and installed by Bitbucket Setup.app, so a skill change needs a `VERSION` bump and a rebuilt package or plugin update to take effect. `SKILL.md` stays small (its byte budget is pinned in `skill_structure_test.go`); long rows and edge cases go in `references/`, each linked from `SKILL.md`. It records measured output, not assumptions; check claims against the live server.
 - Before editing the skill, check `bbs log --group --kind unknown` and `--kind usage` for wording that agents get wrong.
-- `docs/ADR.md` and the index ADR copy.
-- Reinstall the binary with `go install ./cmd/bbs`.
+- `README.md` (the cn-cli-dev `cli-new` README template): a new command or flag goes in the same commit; `TestDriftDocFlagsAreRegistered` scans it, so another program's flag needs an allowlist entry; "For colleagues" must match Bitbucket Setup and the `.dmg` README.txt in `scripts/package-macos.sh`.
+- `docs/ADR.md` and the index ADR copy (it is at its 8000-character limit, so condense when adding).
+- `CHANGELOG.md` and `VERSION` (the `## X.Y.Z (unreleased)` section until the release PR dates it).
+- Try the change with `go run ./cmd/bbs`; the installed `bbs` comes from the `.pkg`.

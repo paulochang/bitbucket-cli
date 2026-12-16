@@ -35,6 +35,15 @@ See your own review queue across all repositories:
 bbs pr list --role reviewer
 ```
 
+Read a file someone attached to a PR comment. In the comment text an attachment is a link such as `attachment:2037/5`; pass that link, or the whole markdown link, or just the number after the slash. `--output` saves it to a file instead:
+
+```
+bbs attachment get PROJ/repo attachment:2037/5
+bbs attachment get PROJ/repo 5 --output report.html
+```
+
+`bbs` can't upload an attachment. Bitbucket accepts uploads only from a logged-in browser, not with an access token, so drag the file into the comment box in Bitbucket instead.
+
 Read a file or a folder of a remote repository without cloning it, and search the code:
 
 ```
@@ -103,6 +112,8 @@ Status lines such as `no results`, `warning:` and the `(more: ...)` hint are pri
 When you give several PR ids, a failure on one is reported and the rest still run (exit 1 at the end).
 
 Some writes are refused even with `--apply`, for example approving your own PR. `pr merge --bypass-queue` needs repository admin rights.
+
+`attachment get --output FILE` changes nothing on the server. It writes the file on your disk all at once (never half a file), readable only by you, and never over an existing file unless you add `--force`.
 
 The write commands are tested with fake servers in the normal test suite. In addition, the maintainer has run these with `--apply` against a throwaway personal repository on a real server, using a local test suite that is not part of this repository and cleans up after itself: `pr create`, `pr comment` (replies, inline and multi-line comments), `pr comment edit` and `delete`, `pr reaction add|remove`, `pr task` and `pr thread` (resolve and reopen), `pr edit`, `pr merge`, `pr decline` and one `api post` (to create branches). With an admin token it also ran `build required add|edit|delete`, `repo default-tasks add|edit|delete` and `pr merge --bypass-queue`.
 
