@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-16)
 
 - New `bbs attachment get [PROJ/repo] ID|attachment:REPO_ID/ID [--lines A:B] [-n|--numbers] [--raw] [-o FILE|--output FILE] [-f|--force]`: reads a file attached to a PR comment (`GET .../attachments/ID`, a read). Without `-o`, text goes to stdout and binary prints `(binary, N bytes)`, like `file cat` (`--lines` and `--numbers` work the same). `-o` writes the file atomically, refuses to replace an existing one without `--force` (exit 2) and prints `wrote FILE (N bytes)`. The link form copied from a comment, `attachment:2037/21673`, is checked against the repository's id first: another repository is an error naming both ids. `--raw` writes the file bytes unchanged (usable for binaries); `--json` prints `{id, repo, contentType, size, name, content}` (`binary` instead of `content` for a binary file, `path` with `-o`). Links pasted from comment text work as they are, including the markdown form; `-o` files are saved with mode 0600. A missing attachment reads `attachment N not found in PROJ/repo`.
 - Uploading an attachment is not possible with an HTTP access token, so `bbs` has no upload command (see `docs/feature-request-pr-attachments.md` and the ADR). The skill says so: save the file locally, ask the user to drag it into the comment box, then read it with `attachment get`.
