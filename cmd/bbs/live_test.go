@@ -7,6 +7,8 @@
 // Needs BBS_LIVE=1, BITBUCKET_URL and BITBUCKET_TOKEN. Fixtures can be
 // overridden with BBS_LIVE_REPO, BBS_LIVE_PR, BBS_LIVE_COMMENTS (PROJ/repo:ID)
 // and BBS_LIVE_SEARCH (searched with --project of BBS_LIVE_COMMENTS' project).
+// BBS_LIVE_ATTACHMENT=PROJ/repo:ID names an attachment to download; there is no
+// stable default, so that check is skipped without it.
 package main
 
 import (
@@ -455,6 +457,24 @@ func TestLiveFiles(t *testing.T) {
 		out := ok(t, "file", "cat", f.repo, "README.md", "--at", "main", "--lines", "1:2", "-n")
 		if !regexp.MustCompile(`^\s*1\b`).MatchString(out) {
 			t.Errorf("numbered output starts with %q", firstN(out, 30))
+		}
+	})
+	t.Run("attachment get", func(t *testing.T) {
+		spec := os.Getenv("BBS_LIVE_ATTACHMENT")
+		if spec == "" {
+			t.Skip("set BBS_LIVE_ATTACHMENT=PROJ/repo:ID to check attachment get")
+		}
+		ar, aid, _ := strings.Cut(spec, ":")
+		out := ok(t, "attachment", "get", ar, aid)
+		if out == "" {
+			t.Fatal("empty output")
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(ok(t, "attachment", "get", ar, aid, "--json")), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m["repo"] != ar || fmt.Sprint(m["id"]) != aid || m["size"] == nil || m["contentType"] == "" {
+			t.Errorf("unexpected --json: %v", m)
 		}
 	})
 	t.Run("file find glob", func(t *testing.T) {

@@ -70,6 +70,7 @@ Details, limits per command, measured sizes: `references/output-and-config.md`.
 | `bbs file cat [R] PATH [--at REF] [--lines A:B] [--numbers]` | Raw text; PATH is repo-relative; a 404 says which part is wrong: `not found: PROJ/repo`, `ref X not found in PROJ/repo` or `PATH not found at REF` |
 | `bbs file ls [R] [PATH] [--at REF] [--recursive] [--long]` | One level (dirs end `/`); `--recursive` (`-r`) all files (cap 1000); `--long` (`-l`) sizes |
 | `bbs file find [R] PATTERN [--at REF]` | Cap 200. `*` does not cross `/`, `**` does; plain text = case-insensitive substring |
+| `bbs attachment get [R] ID\|attachment:RID/ID [-o FILE]` | A file attached to a PR comment; the `[name](attachment:2037/21673)` link is in the comment text of `pr comments`. Text to stdout, binary as `(binary, N bytes)`. **bbs can't upload**: save the file locally, ask the user to drag it into the comment box in the browser, then read it with this command (`references/read-commands.md`) |
 | `bbs search QUERY... [--project P] [--repo PROJ/repo] [--ext E]` | Code search; `--repo` needs the full `PROJ/repo`; `--limit`/`--start` count files, not hits |
 | `bbs build status [R] COMMIT_OR_REF` | STATE, KEY, NAME, DATE, URL; no builds = empty stdout and `no results` on stderr |
 | `bbs build required [R]` | Required-build conditions: ID, KEYS (build parent keys), REF, EXEMPT, PR, QUEUE |
